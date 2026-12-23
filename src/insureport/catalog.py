@@ -364,7 +364,7 @@ def build_sleeve(
     elif c.source == "rf":
         r = sleeves.tbill_sleeve(mkt)
     elif c.source == "spxtr":
-        r = sleeves.tsmom_sleeve(mkt["spxtr"], mkt["rf"])
+        r = sleeves.tsmom_sleeve(mkt["spxtr"], mkt["rf"], excess=mkt.get("mom12"))
     elif c.kind == "series":
         r = sleeves.bond_proxy(_series(c.source, mkt, px))
     else:
@@ -451,8 +451,10 @@ def calm_year_bleed(nav_w: pd.Series, nav_0: pd.Series, spx_annual: pd.Series) -
 def critic_view(sleeve_r: pd.Series, spxtr_r: pd.Series, rf: pd.Series) -> dict:
     """The sleeve stand-alone, the critics' (AQR's) view: cagr and max_dd of its NAV, ann_vol, sharpe
     (mean / std of the daily excess return over cash_returns(rf) x sqrt 252) and the daily OLS of its
-    excess return on the S&P 500's (spxtr_r) on common dates: beta and alpha (intercept x 252). The first
-    row is the placeholder every sleeve starts with and is skipped."""
+    excess return on the S&P 500's (spxtr_r) on common dates: beta and alpha (intercept x 252), both NaN for a
+    sleeve that loses over 99% a year on its own: its daily returns are on what little is left, and 252 of them
+    add up to thousands of percent nobody earned. The first row is the placeholder every sleeve starts with and
+    is skipped."""
     s = sleeve_r.copy()
     s.attrs = {}
     nav = metrics.nav_from_returns(s)
@@ -460,11 +462,12 @@ def critic_view(sleeve_r: pd.Series, spxtr_r: pd.Series, rf: pd.Series) -> dict:
     ex = (s - cash).iloc[1:]
     both = pd.concat([ex, spxtr_r.reindex(ex.index) - cash.iloc[1:]], axis=1).dropna()
     y, x = both.iloc[:, 0], both.iloc[:, 1]
-    beta = metrics.beta(y, x)
+    cagr = float(metrics.cagr(nav))
+    beta = metrics.beta(y, x) if cagr > -0.99 else np.nan
     with np.errstate(invalid="ignore", divide="ignore"):  # a T-bill sleeve has no excess return: NaN Sharpe
         sharpe = float(ex.mean() / ex.std() * np.sqrt(252))
     return {
-        "cagr": float(metrics.cagr(nav)),
+        "cagr": cagr,
         "ann_vol": float(metrics.ann_vol(s.iloc[1:])),
         "max_dd": float(metrics.max_drawdown(nav)),
         "sharpe": sharpe,
@@ -714,7 +717,9 @@ def evaluate(
     ann = metrics.full_year_returns(pair)
     p_beat = win10 = np.nan  # w* = 0 tests nothing: n/a, not "never beats"
     if w_star > 0:
-        per = backtest.period_returns(pair.pct_change().iloc[1:], rebalance)
+        # a haven without rolls has no "events": yearly blocks, not the whole sample as one
+        blocks = rebalance if len(rebalance) >= 2 else rebalance_calendar(nav.index, "annual")
+        per = backtest.period_returns(pair.pct_change().iloc[1:], blocks)
         boot = scenarios.bootstrap(per["u"], per["h"], np.array([0.0, 1.0]), max(1, round(len(per) / years)),
                                    horizons=(10,), n_paths=bootstrap_paths, seed=seed, dd_cap=dd_cap)
         p_beat = float(boot.at[(10, 1.0), "p_beat"])

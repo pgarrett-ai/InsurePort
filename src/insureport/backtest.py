@@ -144,12 +144,14 @@ def frontier(
 def best_allocation(table: pd.DataFrame, dd_cap: float | None) -> float | None:
     """Empirical Kelly: the w with the highest cagr among rows with max_dd >= -dd_cap.
 
-    dd_cap None = no cap. Ties go to the smaller w. None when no row is feasible.
+    dd_cap None = no cap. Ties, to 1e-9 (float noise when the sleeve is the core itself), go to the smaller w.
+    None when no row is feasible.
     """
     ok = table if dd_cap is None else table[table["max_dd"] >= -dd_cap]
     if ok.empty:
         return None
-    return float(ok["cagr"].sort_index().idxmax())
+    cagr = ok["cagr"].sort_index()
+    return float((cagr >= cagr.max() - 1e-9).idxmax())
 
 
 def _cash_interp(cash_table: pd.DataFrame, by: str, x: float, y: str) -> float:
@@ -201,12 +203,12 @@ def cagr_matched_cash_dd(table: pd.DataFrame, cash_table: pd.DataFrame, w: float
 
 
 def rolling_excess(nav: pd.DataFrame, years: int = 10) -> pd.DataFrame:
-    """Per column: trailing CAGR over 252 * years daily returns minus the w = 0 column's.
+    """Per column: trailing CAGR over metrics.days_per_year * years daily returns minus the w = 0 column's.
 
     The CAGR of each window is metrics.cagr's (calendar-day annualization); rows before the
     window is full are NaN. nav needs a 0.0 column.
     """
-    n = 252 * years
+    n = metrics.days_per_year(nav.index) * years
     days = nav.index.to_series().diff(n).dt.days
     g = (nav / nav.shift(n)).pow(365.25 / days, axis=0) - 1
     return g.sub(g[0.0], axis=0)
@@ -232,11 +234,12 @@ def subperiods(nav: pd.DataFrame, w: float, years: int = 10) -> pd.DataFrame:
 def tornado_rows(sweep: pd.DataFrame, col: str, base: float) -> pd.DataFrame:
     """A one-at-a-time sensitivity sweep reduced to tornado bars: sweep has one row per variant (columns
     parameter, setting and col); per parameter, in first-seen order, low / high = the smallest / largest col
-    over its settings minus base, indexed "<setting of the low> .. <setting of the high>" (first row on ties)."""
+    over its settings minus base, indexed "<setting of the low> .. <setting of the high>", or "<parameter>, any setting" when all give the same."""
     g = sweep.groupby("parameter", sort=False)[col]
     lo, hi = sweep.loc[g.idxmin()], sweep.loc[g.idxmax()]
     return pd.DataFrame({"low": lo[col].to_numpy(float) - base, "high": hi[col].to_numpy(float) - base},
-                        index=[f"{a} .. {b}" for a, b in zip(lo["setting"], hi["setting"])])
+                        index=[f"{a} .. {b}" if x < y else f"{k}, any setting" for k, a, b, x, y in
+                               zip(lo["parameter"], lo["setting"], hi["setting"], lo[col], hi[col])])
 
 
 def period_returns(r: pd.Series | pd.DataFrame, period_ends: pd.DatetimeIndex) -> pd.DataFrame:

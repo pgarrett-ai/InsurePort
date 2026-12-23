@@ -592,6 +592,21 @@ def test_critic_view_beta_of_twice_the_market():
     assert v["sharpe"] == pytest.approx((2 * m).iloc[1:].mean() / (2 * m).iloc[1:].std() * np.sqrt(252), rel=1e-12)
 
 
+def test_critic_view_has_no_alpha_for_a_wiped_out_sleeve():
+    m = pd.Series(np.random.default_rng(6).normal(0.0003, 0.01, 600), pd.bdate_range("2015-01-01", periods=600))
+    m.iloc[0] = 0.0
+    s = (-40 * m).clip(lower=-0.9)  # like the Dao sleeve: all but gone within a year, wild days on what is left
+    v = catalog.critic_view(s, m, pd.Series(0.0, m.index))
+    assert v["cagr"] < -0.99 and np.isnan([v["alpha"], v["beta"]]).all() and np.isfinite(v["sharpe"])
+
+
+def test_events_calendar_without_rolls_bootstraps_calendar_years():
+    mkt, core = _history()
+    sleeve = pd.Series(np.random.default_rng(1).normal(0.0006, 0.012, len(core)), core.index)  # uncorrelated
+    row = catalog.evaluate(TOY, core, sleeve, pd.DatetimeIndex([]), mkt, bootstrap_paths=300)
+    assert row["w_star"] > 0 and 0 < row["p_beat_10y"] < 1  # the whole sample as one block could only say 0 or 1
+
+
 def test_critic_view_works_on_excess_returns_over_cash():
     idx = pd.date_range("2015-01-01", periods=600)  # calendar days: the same cash return every day
     m = pd.Series(np.random.default_rng(5).normal(0.0003, 0.01, 600), idx)

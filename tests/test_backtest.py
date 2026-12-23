@@ -201,6 +201,8 @@ def test_best_allocation_cap_and_ties():
     assert backtest.best_allocation(t, 0.42) == 0.02  # 0 and 0.01 breach a 42% cap
     assert backtest.best_allocation(t, 0.40) == 0.02  # max_dd == -cap is allowed
     assert backtest.best_allocation(t, 0.1) is None
+    noise = pd.DataFrame({"cagr": [0.07, 0.07 + 2e-16, 0.07 + 3e-16], "max_dd": -0.4}, pd.Index([0.0, 0.05, 0.1]))
+    assert backtest.best_allocation(noise, None) == 0.0  # a haven that is the core itself adds nothing
 
 
 # Hand-built frontiers. Cash (T-bill sleeve): CAGR falls and max-DD shrinks as w rises.
@@ -270,6 +272,12 @@ def test_period_returns_compound_into_periods():
     assert np.isnan(nan_first.iloc[0, 0]) and nan_first.iloc[1, 0] == pytest.approx(1.1 * 1.2 - 1, rel=1e-14)
 
 
+def test_rolling_window_is_a_calendar_year_on_a_seven_day_index():
+    days = pd.date_range("2016-01-01", "2019-12-31")
+    nav = pd.DataFrame({0.0: 1.0, 0.5: np.arange(1.0, len(days) + 1)}, days)
+    assert backtest.rolling_excess(nav, years=1)[0.5].first_valid_index() == pd.Timestamp("2016-12-31")
+
+
 def test_rolling_excess_constant_gap():
     idx = pd.bdate_range("2015-01-01", periods=800)
     t = np.asarray((idx - idx[0]).days / 365.25)
@@ -299,7 +307,7 @@ def test_tornado_rows_take_each_parameters_extremes_minus_the_base():
     sweep = pd.DataFrame({"parameter": ["m", "m", "m", "h", "h"], "d": [-10.0, 5.0, 3.0, 2.0, 2.0],
                           "setting": ["m x0.5", "m x1.5", "m x2", "h 0", "h 0.1"]})
     out = backtest.tornado_rows(sweep, "d", base=1.0)
-    assert out.index.tolist() == ["m x0.5 .. m x1.5", "h 0 .. h 0"]  # first-seen order; a tie takes the first row
+    assert out.index.tolist() == ["m x0.5 .. m x1.5", "h, any setting"]  # first-seen order
     np.testing.assert_array_equal(out.to_numpy(), [[-11.0, 4.0], [1.0, 1.0]])
 
 
