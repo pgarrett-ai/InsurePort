@@ -2,7 +2,7 @@
 robust is that? Regenerates every figure and table CASE_STUDY.md uses (network required on the first run).
 
 Usage, from the repo root: .venv/Scripts/python scripts/case_study.py
-Runs on the live panel (data.load_market from 1990-01-01, term structure back-filled; every series cached
+Runs on the live panel (data.load_market, 1990-01-01 to END, term structure back-filled; every series cached
 under data/), seed 0, drawdown cap 30%, and writes figures/cs_*.png (figures/cs_*.html when no PNG export
 works: the run says so) and figures/case_study_tables.md; every table is also printed. CASE_STUDY.md copies
 its numbers from that file.
@@ -17,7 +17,7 @@ Experiments:
    every candidate sits at the origin;
 4. the AQR twins (drawdown-matched cash gap, CAGR-matched divested twin, beats_deleverage) and the critic's
    stand-alone view;
-5. hold more equity: funding "relever" (L = 1 / (1 - w)) vs carve-out for the option sleeves;
+5. hold more equity: funding "relever" (100% core, the sleeve on credit) vs carve-out for the option sleeves;
 6. robustness: rolling 10-year win rate, the block bootstrap's p_beat at 5 / 10 / 20 years, decades, the
    roll-offset sweep {0, 5, 10, 15} and the book bootstrap (joint / reshuffle / no-crash) for the insurance
    archetype, the book's insurance cartoon on the 1928-latest annual table as a reference row;
@@ -30,8 +30,9 @@ Experiments:
 9. validation: replicate.validate (PPUT / PPUT3M / CLL) with the replica charts, and the Universa known-answer
    checks (self-reported, informational);
 10. crisis windows: the two option presets hedged vs unhedged vs 60/40.
-Post-processing experiments (6, 7, 8, 10) read each candidate at w_eval: w* when it is positive, else the
-preset's own weight (PRESET_W: 3.33% Universa, 0.5% Dao), else evaluate's w_scores (the smallest grid
+Experiments 8 and 10 hold the two published strategies at their own weight (catalog.PRESET_W: 3.33% Universa, 0.5%
+Dao). Post-processing experiments 6 and 7 read each candidate at w_eval: w* when it is positive, else the
+preset's own weight, else evaluate's w_scores (the smallest grid
 weight): at w* = 0 every hedged-minus-unhedged statistic is 0 by construction.
 
 The table builders are plain functions of the panel, the haven prices and the cores (tests/test_case_study.py
@@ -39,6 +40,7 @@ runs them on the fixture panel); main() fetches, runs and writes. Edits no sourc
 """
 
 import re
+import textwrap
 import time
 from functools import cache
 from pathlib import Path
@@ -50,17 +52,16 @@ import plotly.graph_objects as go
 
 from insureport import backtest, catalog, charts, data, metrics, portfolio, pricing, replicate, scenarios, sleeves
 from insureport.backtest import Policy
-from insureport.catalog import CANDIDATES, Candidate
+from insureport.catalog import CANDIDATES, Candidate, w_eval
 
 ROOT = Path(__file__).resolve().parents[1]
 FIGURES = ROOT / "figures"
 HOLDINGS = ROOT / "samples" / "tech_concentrated.csv"
-START, SEED, DD_CAP = "1990-01-01", 0, 0.30
+START, END, SEED, DD_CAP = "1990-01-01", "2026-10-09", 0, 0.30  # END: the sample CASE_STUDY.md's text quotes
 PATHS, BOOK_PATHS = 2000, 10_000  # stationary block bootstrap paths (as the app) / the book's annual bootstrap
 CORES = {"spx": "S&P 500 TR", "6040": "60/40 (S&P 500 TR / 10-year Treasury proxy, monthly)",
          "tech": "concentrated tech sample (proxy-filled)"}
 HAVEN_SOURCES = tuple(sorted({c.source for c in CANDIDATES.values() if c.kind == "etf" or c.key == "sixty_forty"}))
-PRESET_W = {"universa_model": catalog.W_UNIVERSA, "universa_2023": 0.02, "dao_ch9": 0.005}  # each preset's own weight
 PRESETS = ("dao_ch9", "universa_model")  # experiments 8 and 10
 OFFSET_SWEEP = (0, *catalog.OFFSETS)
 DECADES = (1990, 2000, 2010, 2020)
@@ -129,15 +130,6 @@ def evaluate_all(
                                    seed=SEED, px=px, beta_down=beta)
             rows[core, key] = row | {"core": core, "_cal": cal, "_beta": beta}
     return rows
-
-
-def w_eval(row: dict) -> float:
-    """The weight the post-processing experiments read a candidate at: w* when positive, else the preset's own
-    weight (PRESET_W) when it is on the frontier grid, else evaluate's w_scores (the smallest grid weight)."""
-    if row["w_star"] > 0:
-        return row["w_star"]
-    w = PRESET_W.get(row["candidate"])
-    return w if w is not None and w in row["_nav"] else row["w_scores"]
 
 
 def _frontier(c: Candidate, core_r: pd.Series, mkt: pd.DataFrame, px: pd.DataFrame, beta_down: float,
@@ -216,17 +208,9 @@ def sleeve_score_table(rows: dict) -> pd.DataFrame:
 
 
 def ce_table(rows: dict) -> pd.DataFrame:
-    """Experiment 3: the cost-effectiveness plane at w_eval, where the hedge is actually held (at w* = 0 every
-    coordinate is 0): the arithmetic cost (change in the mean calendar-year return), the volatility tax saved and
-    dCAGR, in bp (dCAGR ~ cost + tax saved; partial first and last years make the two sides differ a little)."""
-    recs = []
-    for r in rows.values():
-        w, t = w_eval(r), r["_table"]
-        recs.append({"core": r["core"], "candidate": r["candidate"], "verdict": r["verdict"], "w_eval": w,
-                     "arith_cost_bp": float(t.at[w, "arith_mean"] - t.at[0.0, "arith_mean"]) * 1e4,
-                     "vol_tax_saved_bp": float(t.at[0.0, "vol_tax"] - t.at[w, "vol_tax"]) * 1e4,
-                     "d_cagr_bp": _d_cagr(t, w)})
-    return pd.DataFrame(recs)
+    """Experiment 3: the cost-effectiveness plane at w_eval (catalog.ce_point), where the hedge is actually held: at
+    w* = 0 every coordinate is 0."""
+    return pd.DataFrame([{k: r[k] for k in ("core", "candidate", "verdict")} | catalog.ce_point(r) for r in rows.values()])
 
 
 def verdict_matrix(frontier: pd.DataFrame) -> pd.DataFrame:
@@ -242,12 +226,12 @@ def verdict_matrix(frontier: pd.DataFrame) -> pd.DataFrame:
 
 
 def aqr_table(rows: dict) -> pd.DataFrame:
-    """Experiment 4: the AQR twins at w_twin (w_cap, or w* when no weight meets the cap): the CAGR gap to the T-bill
+    """Experiment 4: the AQR twins at w_twin (w_cap, or w_eval when that is n/a or 0): the CAGR gap to the T-bill
     frontier at equal max drawdown, the CAGR-matched T-bill weight, its max drawdown and the drawdown gap (> 0: the
     candidate falls less for the same growth), beats_deleverage; then the critic's stand-alone sleeve view."""
     recs = []
     for r in rows.values():
-        w = r["w_star"] if np.isnan(r["w_cap"]) else r["w_cap"]
+        w = r["w_twin"]
         twin = backtest.cagr_matched_cash_dd(r["_table"], r["_cash"], w)
         recs.append({"core": r["core"], "candidate": r["candidate"], "w_star": r["w_star"], "w_cap": r["w_cap"],
                      "w_twin": w, "d_cagr_vs_dd_matched_cash_bp": r["d_cagr_vs_dd_matched_cash_bp"],
@@ -260,10 +244,10 @@ def aqr_table(rows: dict) -> pd.DataFrame:
 
 
 def relever_table(carve: dict, relever: dict) -> pd.DataFrame:
-    """Experiment 5: for every (core, candidate) of `relever`, its carve-out row and its relever row (the core
-    levered to 1 / (1 - w), financed at rf + 50 bp) side by side."""
+    """Experiment 5: for every (core, candidate) of `relever`, its carve-out row and its relever row (100% core,
+    the sleeve bought with a loan at rf + 50 bp) side by side."""
     cols = ["funding", "w_star", "gross_exposure", "cagr_star", "d_cagr_bp", "maxdd_star",
-            "d_cagr_vs_dd_matched_cash_bp", "beats_deleverage", "verdict"]
+            "w_twin", "d_cagr_vs_dd_matched_cash_bp", "beats_deleverage", "verdict"]
     return _pick({(k, f): r for k in relever for f, r in (("carve_out", carve[k]), ("relever", relever[k]))}, cols)
 
 
@@ -287,7 +271,7 @@ def robustness_table(rows: dict, paths: int = PATHS) -> pd.DataFrame:
 
 def decade_table(rows: dict) -> pd.DataFrame:
     """Experiment 6: dCAGR at w_eval per decade (backtest.subperiods, each decade from the previous one's last
-    close), in bp; NaN for a decade outside the sample."""
+    close), in bp; NaN for a decade with under a year in the sample."""
     recs = []
     for r in rows.values():
         w = w_eval(r)
@@ -525,7 +509,9 @@ def save(fig: go.Figure, name: str, scale: float = 1.5) -> str:
     the file name."""
     # ponytail: duplicated from scripts/calibrate.py (a module-level script, not importable); share it if a third
     # script needs it
-    fig.update_layout(template="plotly_white", paper_bgcolor="white", plot_bgcolor="white")
+    title = textwrap.wrap(fig.layout.title.text or "", 100)  # 1100 px wide
+    fig.update_layout(template="plotly_white", paper_bgcolor="white", plot_bgcolor="white",
+                      title_text="<br>".join(title), margin_t=max(60, 30 + 22 * len(title)))
     FIGURES.mkdir(exist_ok=True)
     path, size = FIGURES / f"{name}.png", {"width": 1100, "height": 600, "scale": scale}
     try:
@@ -554,12 +540,12 @@ def bars(df: pd.DataFrame, title: str, x: str, y: str, yfmt: str) -> go.Figure:
 def main() -> None:
     """Fetch the panel and prices, run the ten experiments, print every table and write figures/."""
     t0 = time.time()
-    mkt = pricing.fill_term_structure(data.load_market(START))
+    mkt = pricing.fill_term_structure(data.load_market(START, END))
     holdings = HOLDINGS.read_text(encoding="utf-8")
     tickers = [t for t in portfolio.parse_holdings(holdings)["ticker"] if t != "CASH"]
-    pput3m = data.cboe("PPUT3M")
+    pput3m = data.cboe("PPUT3M").loc[:END]
     px = pd.concat([data.prices([*HAVEN_SOURCES, *tickers]), data.fred("DGS10").rename("DGS10"),
-                    pput3m.rename("pput3m")], axis=1, sort=True)
+                    pput3m.rename("pput3m")], axis=1, sort=True).loc[:END]
     cores, proxied = build_cores(mkt, px, holdings)
     first = {k: f"{px[k].first_valid_index():%Y-%m-%d}" for k in [*HAVEN_SOURCES, *tickers, "DGS10", "pput3m"]}
     out = [f"# Case study tables\n\nGenerated by `python scripts/case_study.py` on {pd.Timestamp.now():%Y-%m-%d}: market "
@@ -604,9 +590,15 @@ def main() -> None:
           "w* = the CAGR-maximizing sleeve weight (no cap); dCAGR = CAGR at w* minus the core's; the verdict is "
           "catalog.evaluate's.")
     table("t02_candidates", "candidates and their sample windows", candidate_table(rows))
-    table("t03_frontiers", "frontiers at w* (and w_cap under the 30% drawdown cap)", frontier)
+    coarse = [f"{key} on {core}" for (core, key), r in rows.items() if catalog.COARSE in r["notes"]]
+    table("t03_frontiers", "frontiers at w* (and w_cap under the 30% drawdown cap)", frontier,
+          "Every w* of 0 was checked at a tenth of the candidate's smallest grid weight too. CAGR rises there for: "
+          f"{', '.join(coarse) or 'none'}.")
     table("t03b_sleeve_scores", "sleeve scores at w_scores (w*, or the smallest grid weight), portfolio points",
-          sleeve_score_table(rows))
+          sleeve_score_table(rows), "shock20_pnl: an S&P 500 portfolio's P&L over a -20% month with VIX at "
+                                    f"{catalog.SHOCK_VIX[1]:g} after it, whatever the core; at 3.33% where the grid "
+                                    "holds it, else at w_scores. calm_year_bleed: the mean change in years with the "
+                                    "S&P 500 above -15%; 2020 is one, and it alone lifts the Dao preset's mean to about 0.")
     ce = ce_table(rows)
     table("t03c_ce_plane", "the cost-effectiveness plane at w_eval: arithmetic cost, volatility tax saved, dCAGR", ce)
     table("t04_aqr", "the AQR tests: hold less equity at equal drawdown or equal CAGR; the critic's view", aqr_table(rows))
@@ -617,31 +609,33 @@ def main() -> None:
         figs.append(save(fig, f"cs_03_frontier_{core}_{key}", scale=1.0))
     for core in cores:
         fig = charts.ce_plane(catalog.rank([r for (c, _), r in rows.items() if c == core]))
-        fig.update_layout(title=f"Cost-effectiveness plane at w*, {CORES[core]} core")
+        fig.update_layout(title=f"Cost-effectiveness plane at w*, {CORES[core]} core (crowded points are not "
+                                "named; table t03_frontiers has them all)")
         figs.append(save(fig, f"cs_04_ce_plane_{core}"))
         fig = charts.ce_plane(ce[ce["core"] == core])
         fig.update_layout(title=f"Cost-effectiveness plane at w_eval (w*, else the preset's or the smallest grid weight), "
-                                f"{CORES[core]} core")
+                                f"{CORES[core]} core (crowded points are not named; table t03c_ce_plane has them all)")
         figs.append(save(fig, f"cs_04_ce_plane_weval_{core}"))
 
     # 5. hold more equity
     opts = {k: c for k, c in CANDIDATES.items() if c.kind == "option"}
     lev = evaluate_all(cores, mkt, px, opts, funding="relever")
-    table("t05_relever", "hold more equity: relever (L = 1 / (1 - w)) vs carve-out, option sleeves",
-          relever_table(rows, lev), "relever: the core levered to 1 / (1 - w) at rf + 50 bp, so the core stays 100% "
-                                    "and the sleeve is financed on top (the overlays prot_put and collar hold the core "
+    table("t05_relever", "hold more equity: relever (the sleeve bought on credit) vs carve-out, option sleeves",
+          relever_table(rows, lev), "relever: 100% in the core at every rebalance and the sleeve on top, bought with a "
+                                    "loan of w at rf + 50 bp (the overlays prot_put and collar hold the core "
                                     "themselves: 1 + w of equity); grid weights above 1/3 dropped.")
     for key in opts:
         r = lev["spx", key]
         fig = charts.frontier_chart(r["_table"], DD_CAP, r["_cash"], r["w_star"])
         fig.update_layout(title=f"{CANDIDATES[key].name}, relever funding on the S&P 500 TR core: CAGR and max "
-                                "drawdown by sleeve weight (the core levered to 1 / (1 - w))")
+                                "drawdown by sleeve weight (the sleeve bought on credit)")
         figs.append(save(fig, f"cs_05_relever_spx_{key}", scale=1.0))
 
     # 6. robustness
     rob = robustness_table(rows)
     table("t06_robustness", "rolling 10-year win rate and block-bootstrap P(beat) at w_eval", rob)
-    table("t06b_decades", "dCAGR at w_eval by decade (bp/yr)", decade_table(rows))
+    table("t06b_decades", "dCAGR at w_eval by decade (bp/yr)", decade_table(rows),
+          "n/a: less than a year of the decade is in the sample.")
     off = offset_table(rows, cores, mkt, px, CANDIDATES)
     table("t06c_roll_offsets", "roll-offset sweep: dCAGR at w_eval with rolls k business days later (bp/yr)", off)
     table("t06d_book_bootstrap", "book bootstrap, insurance archetype: 25-year median dCAGR and P(beat) by mode",
@@ -683,8 +677,7 @@ def main() -> None:
 
     # 8. pricing sensitivity
     for key in PRESETS:
-        r = rows["spx", key]
-        w = w_eval(r)
+        r, w = rows["spx", key], catalog.PRESET_W[key]
         sens = sensitivity_table(CANDIDATES[key], cores["spx"], mkt, px, r["_beta"], w)
         table(f"t08_sensitivity_{key}", f"{key} on the S&P 500 TR core: w* and dCAGR at w = {w:.2%} by pricing "
               "assumption", sens, f"base: m {pricing.SKEW_MULT:g}, nu 1, h {catalog.H_DEFAULT:g}, z_cap "
@@ -711,8 +704,8 @@ def main() -> None:
     # 10. crisis windows
     sc_navs = {"S&P 500 TR (unhedged)": rows["spx", PRESETS[0]]["_nav"][0.0], "60/40": navs[CORES["6040"]]}
     for key in PRESETS:
-        r = rows["spx", key]
-        sc_navs[f"{key} at {w_eval(r):.2%}"] = r["_nav"][w_eval(r)]
+        w = catalog.PRESET_W[key]
+        sc_navs[f"{key} at {w:.2%}"] = rows["spx", key]["_nav"][w]
     sc = scenario_table(sc_navs)
     table("t10_scenarios", "crisis windows: hedged vs unhedged vs 60/40 (S&P 500 TR core)", sc)
     figs.append(save(bars(sc.set_index("window")[list(sc_navs)], "Crisis windows: the option presets on the S&P 500 "

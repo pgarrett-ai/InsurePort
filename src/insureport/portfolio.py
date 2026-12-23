@@ -33,8 +33,8 @@ def parse_holdings(text: str) -> pd.DataFrame:
 
     The header needs `ticker` plus exactly one of `weight` / `shares` (case and surrounding
     spaces ignored; other columns are ignored). Tickers are stripped and upper-cased and must
-    match TICKER_RE ("CASH" is a ticker). Weights summing to more than 1.5 are percents and are
-    divided by 100. Raises ValueError on empty input, a missing or repeated ticker / weight /
+    match TICKER_RE ("CASH" is a ticker). Weights written with a % sign (all of them, or none) or
+    summing to more than 1.5 are percents and are divided by 100. Raises ValueError on empty input, a missing or repeated ticker / weight /
     shares column, a row with
     more fields than the header (pandas' "Expected 2 fields in line 3, saw 3"), more than 50
     rows, a bad or duplicate ticker, or a negative / non-numeric value.
@@ -46,6 +46,7 @@ def parse_holdings(text: str) -> pd.DataFrame:
     df = pd.read_csv(io.StringIO(text), header=None, dtype=str, keep_default_na=False)
     cols = [c.strip().lower() for c in df.iloc[0]]
     df = df.iloc[1:]
+    df = df[df.apply(lambda c: c.str.strip()).ne("").any(axis=1)]  # a cleared spreadsheet row exports as ","
     if cols.count("ticker") != 1:
         raise ValueError(f"need exactly one column 'ticker', got {cols}")
     kinds = [c for c in cols if c in ("weight", "shares")]
@@ -64,14 +65,19 @@ def parse_holdings(text: str) -> pd.DataFrame:
     dup = tickers[tickers.duplicated()].unique().tolist()
     if dup:
         raise ValueError(f"duplicate ticker {dup}")
-    values = pd.to_numeric(df[kind].str.strip(), errors="coerce").astype(float)
+    text_values = df[kind].str.strip()
+    percent = text_values.str.endswith("%") & (kind == "weight")
+    if percent.any() and not percent.all():
+        raise ValueError("some weights have a % sign and some do not: write them all the same way")
+    values = pd.to_numeric(text_values.str.removesuffix("%") if percent.any() else text_values,
+                           errors="coerce").astype(float)
     nonnum = tickers[~np.isfinite(values)].tolist()
     if nonnum:
         raise ValueError(f"non-numeric {kind} for {nonnum}")
     neg = tickers[values < 0].tolist()
     if neg:
         raise ValueError(f"negative {kind} for {neg}")
-    if kind == "weight" and values.sum() > 1.5:
+    if percent.any() or kind == "weight" and values.sum() > 1.5:
         values = values / 100
     return pd.DataFrame({"ticker": tickers.tolist(), kind: values.tolist()})
 
@@ -109,7 +115,7 @@ def to_portfolio(holdings: pd.DataFrame, last_prices: pd.Series | None = None, c
 def cash_returns(rf: pd.Series) -> pd.Series:
     """Daily T-bill return rf_{t-1} * (calendar days from t-1 to t) / 360; the first row is 0."""
     out = rf.shift(1) * rf.index.to_series().diff().dt.days / 360
-    out.iloc[0] = 0.0
+    out.iloc[:1] = 0.0  # a slice: an empty series stays empty
     return out
 
 
@@ -167,19 +173,24 @@ def core_returns(
     return core.rename("core"), proxied
 
 
+def loan_returns(index: pd.DatetimeIndex, rf: pd.Series, spread: float = 0.005) -> pd.Series:
+    """Daily cost of a loan at the T-bill rate plus `spread` (default 50 bp), accrued like cash_returns on index (rf
+    carried forward onto it). Raises ValueError when rf has no value on or before index's first date."""
+    first = rf.first_valid_index()
+    if first is None or first > index[0]:
+        raise ValueError(f"rf starts {first}, after r's first date {index[0]}")
+    return cash_returns(rf.dropna().reindex(index, method="ffill") + spread)
+
+
 def lever(r: pd.Series, rf: pd.Series, L: float, spread: float = 0.005) -> pd.Series:
     """Levered return r_L = L r - (L - 1)(rf_{t-1} + spread) * calendar days / 360.
 
-    Borrowing costs the T-bill rate plus `spread` (default 50 bp), accrued like cash_returns on
-    r's dates (rf carried forward onto them). L = 1 returns r unchanged. Raises ValueError for
-    L < 1 (deleverage with the T-bill sleeve: cash earns rf, not rf + spread) or when rf has no
-    value on or before r's first date.
+    Exposure is reset to L every day; borrowing costs loan_returns. L = 1 returns r unchanged. Raises
+    ValueError for L < 1 (deleverage with the T-bill sleeve: cash earns rf, not rf + spread) or when rf
+    has no value on or before r's first date.
     """
     if L < 1:
         raise ValueError(f"lever needs L >= 1, got {L}; deleverage with the T-bill sleeve")
     if L == 1:
         return r
-    first = rf.first_valid_index()
-    if first is None or first > r.index[0]:
-        raise ValueError(f"rf starts {first}, after r's first date {r.index[0]}")
-    return L * r - (L - 1) * cash_returns(rf.dropna().reindex(r.index, method="ffill") + spread)
+    return L * r - (L - 1) * loan_returns(r.index, rf, spread)

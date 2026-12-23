@@ -156,7 +156,7 @@ def replicate(
     actual = mkt[col]
     both = nav.notna() & actual.notna()
     if not both.any():
-        raise ValueError(f"the {which} replica and mkt[{col!r}] share no date")
+        raise ValueError(f"no {which} data to compare with: its download failed, so try again in a minute")
     first = both.idxmax()
     return (nav * (actual[first] / nav[first])).rename(f"{col}_synth")
 

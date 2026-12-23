@@ -131,6 +131,16 @@ def test_wiped_out_sleeve_is_refilled_at_the_next_rebalance():
     assert nav[1.0].iloc[1:].eq(0).all() and stats.notna().all().all()  # a dead w = 1 stays at 0, no NaN stats
 
 
+def test_a_sleeve_on_credit_is_repaid_at_each_rebalance_and_a_ruined_portfolio_stays_at_zero():
+    core, sleeve, loan = _daily([0, 0.1, -0.2, 0.1]), _daily([0, 0.5, 0, 0]), _daily([0, 0.01, 0.01, 0.01])
+    nav, _ = backtest.simulate(core, sleeve, 0.2, core.index[[1]], Policy(None, 0, 0), loan)
+    v1 = 1.1 + 0.2 * 1.5 - 0.2 * 1.01  # then the core is back to v1, the sleeve and the debt to 0.2 v1
+    np.testing.assert_allclose(nav[0.2], [1, v1, v1 * (0.8 + 0.2 - 0.2 * 1.01), v1 * (0.88 + 0.2 - 0.2 * 1.01**2)])
+    # a -90% core and an empty sleeve leave less than the debt: 0 from then on, even with a rebalance and a rally
+    nav, stats = backtest.simulate(_daily([0, -0.9, 0.5, 0.5]), _daily([0, -1, 0.5, 0.5]), 0.2, core.index, loan=loan)
+    assert nav[0.2].tolist() == [1, 0, 0, 0] and np.isfinite(stats.to_numpy()).all()
+
+
 def test_kelly_alternating_sleeve():
     n = 200  # an even number of daily returns after the ignored first row
     core, sleeve = _daily([0.0] * (n + 1)), _daily([0.0] + [1.0, -0.5] * (n // 2))
@@ -201,6 +211,8 @@ def test_best_allocation_cap_and_ties():
     assert backtest.best_allocation(t, 0.42) == 0.02  # 0 and 0.01 breach a 42% cap
     assert backtest.best_allocation(t, 0.40) == 0.02  # max_dd == -cap is allowed
     assert backtest.best_allocation(t, 0.1) is None
+    noise = pd.DataFrame({"cagr": [0.07, 0.07 + 2e-16, 0.07 + 3e-16], "max_dd": -0.4}, pd.Index([0.0, 0.05, 0.1]))
+    assert backtest.best_allocation(noise, None) == 0.0  # a haven that is the core itself adds nothing
 
 
 # Hand-built frontiers. Cash (T-bill sleeve): CAGR falls and max-DD shrinks as w rises.
@@ -270,6 +282,12 @@ def test_period_returns_compound_into_periods():
     assert np.isnan(nan_first.iloc[0, 0]) and nan_first.iloc[1, 0] == pytest.approx(1.1 * 1.2 - 1, rel=1e-14)
 
 
+def test_rolling_window_is_a_calendar_year_on_a_seven_day_index():
+    days = pd.date_range("2016-01-01", "2019-12-31")
+    nav = pd.DataFrame({0.0: 1.0, 0.5: np.arange(1.0, len(days) + 1)}, days)
+    assert backtest.rolling_excess(nav, years=1)[0.5].first_valid_index() == pd.Timestamp("2016-12-31")
+
+
 def test_rolling_excess_constant_gap():
     idx = pd.bdate_range("2015-01-01", periods=800)
     t = np.asarray((idx - idx[0]).days / 365.25)
@@ -286,20 +304,22 @@ def test_subperiods_chain_each_decade_from_the_last():
     idx = pd.to_datetime(["2009-06-30", "2009-12-31", "2019-12-31", "2020-12-31"])
     nav = pd.DataFrame({0.0: [1.0, 1.1, 2.2, 2.2], 0.05: [1.0, 1.0, 3.0, 2.7]}, idx)
     out = backtest.subperiods(nav, 0.05)
-    assert out.index.tolist() == [2000, 2010, 2020] and list(out.columns) == ["cagr_0", "cagr_w", "d_cagr"]
+    assert out.index.tolist() == [2010, 2020] and list(out.columns) == ["cagr_0", "cagr_w", "d_cagr"]
     # the 2010s run from the 2009 year-end NAV (chained), not from their own first row
     t = (idx[2] - idx[1]).days / 365.25
     np.testing.assert_allclose(out.loc[2010, ["cagr_0", "cagr_w"]], [2 ** (1 / t) - 1, 3 ** (1 / t) - 1], rtol=1e-12)
     np.testing.assert_allclose(out.loc[2020, ["cagr_0", "cagr_w"]], [0.0, 0.9 ** (365.25 / 366) - 1], atol=1e-15)
-    assert out.loc[2000, "d_cagr"] == pytest.approx(1 - 1.1 ** (365.25 / 184), rel=1e-12)  # flat w vs 1.1x
-    assert backtest.subperiods(nav.iloc[1:], 0.05).index.tolist() == [2010, 2020]  # a lone first row: no 2000s
+    # half of 2009 is no 2000s, nor is a lone first row; a calendar year's first to last trading day is enough
+    assert backtest.subperiods(nav.iloc[1:], 0.05).index.tolist() == [2010, 2020]
+    year = nav.set_axis(pd.to_datetime(["2009-01-02", "2009-12-31", "2019-12-31", "2020-12-31"]))
+    assert backtest.subperiods(year, 0.05).index.tolist() == [2000, 2010, 2020]
 
 
 def test_tornado_rows_take_each_parameters_extremes_minus_the_base():
     sweep = pd.DataFrame({"parameter": ["m", "m", "m", "h", "h"], "d": [-10.0, 5.0, 3.0, 2.0, 2.0],
                           "setting": ["m x0.5", "m x1.5", "m x2", "h 0", "h 0.1"]})
     out = backtest.tornado_rows(sweep, "d", base=1.0)
-    assert out.index.tolist() == ["m x0.5 .. m x1.5", "h 0 .. h 0"]  # first-seen order; a tie takes the first row
+    assert out.index.tolist() == ["m x0.5 .. m x1.5", "h, any setting"]  # first-seen order
     np.testing.assert_array_equal(out.to_numpy(), [[-11.0, 4.0], [1.0, 1.0]])
 
 
