@@ -143,16 +143,23 @@ def frontier_chart(
     return fig
 
 
-def ce_plane(rows: pd.DataFrame | list[dict]) -> go.Figure:
+def ce_plane(rows: pd.DataFrame | list[dict], thin: bool = False) -> go.Figure:
     """The cost-effectiveness plane, one labelled point per candidate (catalog.rank / evaluate rows):
     x = arith_cost_bp (the change in the mean calendar-year return, < 0 = an arithmetic cost), y =
-    d_cagr_bp (the change in CAGR); the rejection region y <= 0 shaded."""
+    d_cagr_bp (the change in CAGR); the rejection region y <= 0 shaded. Every point is named on hover;
+    thin, for the interactive page, drops the labels that would overlap, keeping the most extreme dCAGR."""
     df = pd.DataFrame(rows)
-    y = df["d_cagr_bp"].to_numpy(float)
+    x, y = df["arith_cost_bp"].to_numpy(float), df["d_cagr_bp"].to_numpy(float)
+    span = [np.ptp(v[np.isfinite(v)]) or 1.0 if np.isfinite(v).any() else 1.0 for v in (x, y)]
+    drawn: list[int] = []
+    for i in np.argsort(-np.abs(y), kind="stable"):  # ponytail: label boxes guessed as 20% x 6% of the data's range
+        if not thin or all(abs(x[i] - x[j]) > 0.2 * span[0] or abs(y[i] - y[j]) > 0.06 * span[1] for j in drawn):
+            drawn.append(i)
     fig = go.Figure(go.Scatter(
-        x=df["arith_cost_bp"], y=y, text=df["candidate"], customdata=df["verdict"], mode="markers+text",
-        textposition="top center", marker={"size": 10, "color": SERIES[0]}, name="candidates",
-        hovertemplate="%{text}<br>arithmetic cost %{x:+.0f} bp/yr<br>dCAGR %{y:+.0f} bp/yr<br>%{customdata}"
+        x=x, y=y, text=[n if i in drawn else "" for i, n in enumerate(df["candidate"])],
+        customdata=df[["candidate", "verdict"]].to_numpy(), mode="markers+text",
+        textposition="top center", cliponaxis=False, marker={"size": 10, "color": SERIES[0]}, name="candidates",
+        hovertemplate="%{customdata[0]}<br>arithmetic cost %{x:+.0f} bp/yr<br>dCAGR %{y:+.0f} bp/yr<br>%{customdata[1]}"
                       "<extra></extra>"))
     finite = y[np.isfinite(y)]
     lo = min([0.0, *finite]) if len(finite) else 0.0
@@ -161,6 +168,61 @@ def ce_plane(rows: pd.DataFrame | list[dict]) -> go.Figure:
     fig.update_layout(showlegend=False)
     return _style(fig, "Cost-effectiveness plane: does the haven raise CAGR?",
                   "arithmetic cost: change in mean annual return (bp/yr)", "dCAGR, hedged minus unhedged (bp/yr)")
+
+
+def haven_bars(df: pd.DataFrame) -> go.Figure:
+    """What each haven did to the portfolio's compound return at the weight it was held: one horizontal bar per row
+    (name, w_eval, d_cagr_bp, verdict, put_based), best on top, the put-based hedges in their own colour and the
+    value at the bar's end."""
+    df = df.sort_values("d_cagr_bp", kind="stable")
+    df = df.assign(label=[f"{n}, {w * 100:.3g}%" for n, w in zip(df["name"], df["w_eval"])])
+    fig = go.Figure()
+    for put, name, colour in ((True, "built from index puts", SERIES[1]), (False, "other havens", SERIES[0])):
+        d = df[df["put_based"] == put]
+        if len(d):
+            fig.add_bar(x=d["d_cagr_bp"], y=d["label"], orientation="h", name=name, width=0.65,
+                        marker={"color": colour, "cornerradius": 4}, text=[f"{v:+.0f}" for v in d["d_cagr_bp"]],
+                        textposition="outside", cliponaxis=False, customdata=d["verdict"],
+                        hovertemplate="%{y} of the portfolio<br>%{x:+.0f} bp/yr<br>%{customdata}<extra></extra>")
+    _style(fig, "Change in growth with each haven", "change in CAGR (basis points a year, 100 = 1%)",
+           "haven, share of the portfolio (%)")
+    fig.add_vline(x=0, line_color=NEUTRAL, line_width=1)
+    lo, hi = min(df["d_cagr_bp"].min(), 0), max(df["d_cagr_bp"].max(), 0)
+    span = (hi - lo) or 1  # room for the values at the bars' ends, a phone's narrow plot included
+    fig.update_xaxes(range=[lo - 0.3 * span, hi + 0.14 * span])
+    fig.update_yaxes(categoryorder="array", categoryarray=df["label"], showgrid=False, ticksuffix="  ")
+    fig.update_layout(barmode="overlay", height=170 + 26 * len(df), margin={"r": 30, "b": 90},
+                      legend={"yref": "container", "yanchor": "bottom", "y": 0, "x": 0, "traceorder": "normal"})
+    return fig
+
+
+def crash_breakeven_chart(gain: pd.DataFrame, history: float, now: float) -> go.Figure:
+    """The change in compound growth (bp a year) against the share of years that are crash years (index), one line per
+    hedge (column): each line's zero crossing named, `history` (the actual share) dashed, dots at `now`. The y
+    axis stops at twice the worst loss or just above the highest dot, so a steep payoff flattens the others no more
+    than it must."""
+    fig = go.Figure()
+    pi, worst = gain.index.to_numpy(float), float(gain.min().min())
+    top = max(float(np.interp(now, pi, gain[name])) for name in gain)
+    below = 22 if 1.15 * top <= -2 * worst else 44  # px: over the lower line, or under it once the axis stretches
+    for i, name in enumerate(gain.columns):
+        g = gain[name].to_numpy(float)
+        fig.add_scatter(x=pi, y=g, mode="lines", name=name, line={"color": SERIES[i], "width": 2},
+                        hovertemplate=f"{name}<br>crash years %{{x:.0%}}: %{{y:+.0f}} bp/yr<extra></extra>")
+        fig.add_scatter(x=[now], y=[np.interp(now, pi, g)], mode="markers", showlegend=False, name=name,
+                        marker={"size": 11, "color": SERIES[i]},
+                        hovertemplate=f"{name}<br>at %{{x:.0%}}: %{{y:+.0f}} bp/yr<extra></extra>")
+        if g[0] < 0 < g[-1]:  # rising in pi: one crossing
+            zero = float(np.interp(0.0, g, pi))
+            fig.add_annotation(x=zero, y=0, text=f"breaks even at {zero:.0%}", showarrow=True, arrowhead=0,
+                               arrowcolor=NEUTRAL, ax=0 if i else 80, ay=-34 if i else below)
+    if worst < 0:
+        fig.update_yaxes(range=[1.2 * worst, max(-2 * worst, 1.15 * top)])
+    _zero(fig)
+    fig.add_vline(x=history, line_color=NEUTRAL, line_width=1.5, line_dash="6px,4px",
+                  annotation_text=f"actual share {history:.1%}", annotation_position="top right")
+    return _style(fig, "When does crash insurance pay for itself?", "crash years (% of all years)",
+                  "change in CAGR (basis points a year)", xfmt=".0%", yfmt="+,.0f")
 
 
 def payoff_scatter(sleeve_annual: pd.Series, spx_annual: pd.Series, label: str) -> go.Figure:

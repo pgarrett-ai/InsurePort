@@ -31,7 +31,7 @@ Experiments:
    checks (self-reported, informational);
 10. crisis windows: the two option presets hedged vs unhedged vs 60/40.
 Post-processing experiments (6, 7, 8, 10) read each candidate at w_eval: w* when it is positive, else the
-preset's own weight (PRESET_W: 3.33% Universa, 0.5% Dao), else evaluate's w_scores (the smallest grid
+preset's own weight (catalog.PRESET_W: 3.33% Universa, 0.5% Dao), else evaluate's w_scores (the smallest grid
 weight): at w* = 0 every hedged-minus-unhedged statistic is 0 by construction.
 
 The table builders are plain functions of the panel, the haven prices and the cores (tests/test_case_study.py
@@ -50,7 +50,7 @@ import plotly.graph_objects as go
 
 from insureport import backtest, catalog, charts, data, metrics, portfolio, pricing, replicate, scenarios, sleeves
 from insureport.backtest import Policy
-from insureport.catalog import CANDIDATES, Candidate
+from insureport.catalog import CANDIDATES, Candidate, w_eval
 
 ROOT = Path(__file__).resolve().parents[1]
 FIGURES = ROOT / "figures"
@@ -60,7 +60,6 @@ PATHS, BOOK_PATHS = 2000, 10_000  # stationary block bootstrap paths (as the app
 CORES = {"spx": "S&P 500 TR", "6040": "60/40 (S&P 500 TR / 10-year Treasury proxy, monthly)",
          "tech": "concentrated tech sample (proxy-filled)"}
 HAVEN_SOURCES = tuple(sorted({c.source for c in CANDIDATES.values() if c.kind == "etf" or c.key == "sixty_forty"}))
-PRESET_W = {"universa_model": catalog.W_UNIVERSA, "universa_2023": 0.02, "dao_ch9": 0.005}  # each preset's own weight
 PRESETS = ("dao_ch9", "universa_model")  # experiments 8 and 10
 OFFSET_SWEEP = (0, *catalog.OFFSETS)
 DECADES = (1990, 2000, 2010, 2020)
@@ -129,15 +128,6 @@ def evaluate_all(
                                    seed=SEED, px=px, beta_down=beta)
             rows[core, key] = row | {"core": core, "_cal": cal, "_beta": beta}
     return rows
-
-
-def w_eval(row: dict) -> float:
-    """The weight the post-processing experiments read a candidate at: w* when positive, else the preset's own
-    weight (PRESET_W) when it is on the frontier grid, else evaluate's w_scores (the smallest grid weight)."""
-    if row["w_star"] > 0:
-        return row["w_star"]
-    w = PRESET_W.get(row["candidate"])
-    return w if w is not None and w in row["_nav"] else row["w_scores"]
 
 
 def _frontier(c: Candidate, core_r: pd.Series, mkt: pd.DataFrame, px: pd.DataFrame, beta_down: float,
@@ -216,17 +206,9 @@ def sleeve_score_table(rows: dict) -> pd.DataFrame:
 
 
 def ce_table(rows: dict) -> pd.DataFrame:
-    """Experiment 3: the cost-effectiveness plane at w_eval, where the hedge is actually held (at w* = 0 every
-    coordinate is 0): the arithmetic cost (change in the mean calendar-year return), the volatility tax saved and
-    dCAGR, in bp (dCAGR ~ cost + tax saved; partial first and last years make the two sides differ a little)."""
-    recs = []
-    for r in rows.values():
-        w, t = w_eval(r), r["_table"]
-        recs.append({"core": r["core"], "candidate": r["candidate"], "verdict": r["verdict"], "w_eval": w,
-                     "arith_cost_bp": float(t.at[w, "arith_mean"] - t.at[0.0, "arith_mean"]) * 1e4,
-                     "vol_tax_saved_bp": float(t.at[0.0, "vol_tax"] - t.at[w, "vol_tax"]) * 1e4,
-                     "d_cagr_bp": _d_cagr(t, w)})
-    return pd.DataFrame(recs)
+    """Experiment 3: the cost-effectiveness plane at w_eval (catalog.ce_point), where the hedge is actually held: at
+    w* = 0 every coordinate is 0."""
+    return pd.DataFrame([{k: r[k] for k in ("core", "candidate", "verdict")} | catalog.ce_point(r) for r in rows.values()])
 
 
 def verdict_matrix(frontier: pd.DataFrame) -> pd.DataFrame:

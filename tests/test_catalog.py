@@ -230,6 +230,8 @@ def test_suggest_concentration_warning_whatever_the_beta():
     out = dict(catalog.suggest({"downside_beta": 0.5, "eff_n": 1.0, "top1": 1.0}))  # a single stock
     assert not set(catalog.OPTION_PICKS) & set(out)
     assert "single-name" in out["tail"] and "single-name" in out["tail_proxy"] and "single-name" not in out["gold"]
+    fund = catalog.suggest({"downside_beta": 1.0, "eff_n": 1.0, "top1": 1.0, "r2": 0.99})  # one index fund
+    assert not any("single-name" in why for _, why in fund)
 
 
 def test_suggest_low_beta_flags_basis_risk():

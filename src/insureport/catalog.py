@@ -42,6 +42,10 @@ REBALANCE = ("events", "monthly", "quarterly", "annual")
 H_DEFAULT = 0.04  # half-spread / mid: an 8%-of-mid spread on deep-OTM 2-3 month puts (addendum section 12)
 # ponytail: the near-money overlays (prot_put, collar) share H_DEFAULT; pass pricing_kw h if their spread matters
 W_UNIVERSA = 0.0333  # the 96.67 / 3.33 model portfolio
+PRESET_W = {"universa_model": W_UNIVERSA, "universa_2023": 0.02, "dao_ch9": 0.005}  # each preset's own weight
+# havens built from index puts (the spread and the collars also sell an option): synthetic, Cboe index or ETF
+PUT_BASED = ("universa_model", "universa_2023", "dao_ch9", "put_spread", "prot_put", "collar", "pput_idx",
+             "pput3m_idx", "cll_idx", "tail", "tail_proxy")
 UNIVERSA_LABEL = "self-reported, hypothetical, window-dependent"
 CASH_GRID = np.linspace(0, 1, 41)  # the T-bill frontier behind the AQR twins
 RELEVER_MAX_W = 1 / 3  # relever runs L = 1 / (1 - w) <= 1.5, the design's "hold more equity" range
@@ -208,9 +212,7 @@ CANDIDATES: dict[str, Candidate] = {c.key: c for c in (
              "(TAIL buys the quarterly expiry 13-15 months out), 75% sold at the first roll <= 135 days left, the rest "
              "<= 45; the non-put capital 90% constant-maturity 10-year Treasury (par-bond proxy on FRED DGS10), 10% "
              "T-bills, so the bond is ~85-90% of NAV and drifts with the put marks; 0.60%/yr fee accrued daily. "
-             "DEVIATION from the brief (backtest.simulate of the bonds and a put sleeve reset on its rolls, which "
-             "rescaled the whole ladder every month): one put sleeve whose cash earns the bond mix. Priced off the "
-             "vix1y pillar; duration-contaminated.",
+             "One put sleeve whose cash earns the bond mix. Priced off the vix1y pillar; duration-contaminated.",
     ),
     Candidate(
         "tbills", "T-bills (hold less equity)", "store_of_value", "series", source="rf", w_grid=_UNIT,
@@ -349,6 +351,7 @@ def build_sleeve(
             carry = TAIL_BOND * sleeves.bond_proxy(y) + (1 - TAIL_BOND) * sleeves.tbill_sleeve(span)
         df = sleeves.option_sleeve(span, spec, underlying=core_r if overlay else None, chain=chain,
                                    anchors=_anchors(c, span.index), carry=carry, **kw)
+        df.attrs = {}  # the leg ledger: nothing below reads it, and pandas deep-copies it into every derived object
         r = df["ret"].copy()
         r.attrs = {}
         if carry is not None:
@@ -376,8 +379,9 @@ def suggest(diag: dict) -> list[tuple[str, str]]:
     without index beta; then always ust10 (2022 shown), gold, trend, tail and dbmf (short history) and
     tail_proxy (TAIL's structure with a longer history). Every index-put key suggested (OPTION_PICKS,
     tail, tail_proxy) gets the basis-risk warning when downside beta < 0.4 and "index puts hedge beta,
-    not single-name risk" when eff_n < 5 or top1 > 0.25."""
-    b, eff_n, top1 = (diag.get(k, np.nan) for k in ("downside_beta", "eff_n", "top1"))
+    not single-name risk" when eff_n < 5 or top1 > 0.25, unless the optional r2 (the squared correlation with
+    the S&P 500) is 0.9 or more: a book of one index fund is one holding but no single name."""
+    b, eff_n, top1, r2 = (diag.get(k, np.nan) for k in ("downside_beta", "eff_n", "top1", "r2"))
     out = [("tbills", "baseline: hold less equity (AQR's test); a haven must beat this divested mix")]
     if b >= 0.7:
         out += [(k, f"downside beta {b:.2f} >= 0.7: index puts track this portfolio's crashes") for k in OPTION_PICKS]
@@ -396,7 +400,7 @@ def suggest(diag: dict) -> list[tuple[str, str]]:
     puts = [k for k in (*OPTION_PICKS, "tail", "tail_proxy") if k in {k for k, _ in out}]
     if b < 0.4:
         out += [(k, risk) for k in puts]
-    if eff_n < 5 or top1 > 0.25:
+    if (eff_n < 5 or top1 > 0.25) and not r2 >= 0.9:
         conc = f"index puts hedge beta, not single-name risk (effective N {eff_n:.1f}, top holding {top1:.0%})"
         out += [(k, conc) for k in puts]
     reasons: dict[str, list[str]] = {}
@@ -823,6 +827,26 @@ def evaluate(
         or "not run",
         "notes": "; ".join(notes), "_table": table, "_nav": nav, "_cash": cash_table,
     }
+
+
+def w_eval(row: dict) -> float:
+    """The weight to read a candidate's cost at: w* when positive, else the preset's own weight (PRESET_W) when it
+    is on the frontier grid, else evaluate's w_scores (the smallest grid weight). At w* = 0 every
+    hedged-minus-unhedged statistic is 0 by construction, which hides what a rejected haven costs."""
+    if row["w_star"] > 0:
+        return row["w_star"]
+    w = PRESET_W.get(row["candidate"])
+    return w if w is not None and w in row["_nav"] else row["w_scores"]
+
+
+def ce_point(row: dict) -> dict:
+    """An evaluate row's point on the cost-effectiveness plane at w_eval: arith_cost_bp (change in the mean
+    calendar-year return), vol_tax_saved_bp and d_cagr_bp (dCAGR ~ cost + tax saved; partial first and last years
+    make the two sides differ a little)."""
+    w, t = w_eval(row), row["_table"]
+    return {"w_eval": w, "arith_cost_bp": float(t.at[w, "arith_mean"] - t.at[0.0, "arith_mean"]) * 1e4,
+            "vol_tax_saved_bp": float(t.at[0.0, "vol_tax"] - t.at[w, "vol_tax"]) * 1e4,
+            "d_cagr_bp": float(t.at[w, "cagr"] - t.at[0.0, "cagr"]) * 1e4}
 
 
 def rank(rows: list[dict]) -> pd.DataFrame:
