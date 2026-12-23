@@ -311,6 +311,20 @@ def test_incomplete_downloads_are_retried_not_kept(monkeypatch):
     st.cache_data.clear()
 
 
+def test_results_go_when_only_part_of_the_missing_data_arrives(monkeypatch):
+    clock, up, cleared = [1000.0], ["AAA"], []
+    monkeypatch.setattr(common.time, "time", lambda: clock[0])
+    monkeypatch.setattr(common.data, "prices", lambda tickers: pd.DataFrame({t: [1.0] for t in up}))
+    monkeypatch.setattr(common.evaluate_cached, "clear", lambda: cleared.append(1))
+    st.cache_data.clear()
+    for arrives, clears in ((None, 0), ("BBB", 1), (None, 1), ("CCC", 2), (None, 2)):
+        up.extend([arrives] if arrives else [])
+        common.prices_cached(("AAA", "BBB", "CCC"))
+        clock[0] += common.RETRY_S + 1
+        assert list(common.prices_cached(("AAA", "BBB", "CCC"))) == up and len(cleared) == clears
+    st.cache_data.clear()
+
+
 def test_portfolio_page_shares_preset_and_unknown_tickers(patched, monkeypatch, tmp_path):
     at = _page("portfolio").run()
     at.selectbox(key="preset").set_value("tech_concentrated.csv").run()
@@ -770,6 +784,17 @@ def test_estimated_dice_say_when_the_haven_column_holds_the_core(patched):
         core, haven = at.tabs[2].dataframe[0].value[["core", "haven"]].to_numpy(float)[-1]
         assert (haven > 0.5 * core) == said  # 2019: T-bills alone, or on top of the core they were borrowed for
         assert any("the haven column is the core plus" in c.value for c in at.tabs[2].caption) == said
+
+
+def test_the_crash_frequency_chart_shows_a_haven_the_dice_reject(patched):
+    at = _seeded("stress_lab")
+    for haven in ("alpha", "store_of_value"):  # Kelly w* = 0: the chart still needs the haven's line, not only w = 0
+        at.session_state["dice_haven"] = haven
+        at.run()
+        assert not at.exception
+        assert next(m.value for m in at.tabs[2].metric if m.label == "Kelly w*") == "0.00%"
+        names = [t["name"] for t in json.loads(at.tabs[2].get("plotly_chart")[-1].proto.spec)["data"]]
+        assert names == ["w = 0.00%", "w = 2.50%", "w = 5.00%"]
 
 
 @pytest.mark.parametrize("p0", [np.nan, 0.9], ids=["cleared", "sums past 100%"])

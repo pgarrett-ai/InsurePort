@@ -17,12 +17,12 @@ PCT = ["w_star", "w_cap", "cagr_unhedged", "cagr_star", "maxdd_unhedged", "maxdd
        "calm_year_bleed", "crash_payoff_mean", "critic_sleeve_cagr", "critic_alpha", "dd_gap_vs_cagr_matched_cash",
        "avg_premium_yr", "weight held", "sleeve CAGR (on sleeve capital)", "net return on premium"]
 BP = ["d_cagr_bp", "d_cagr_p50_bp", "d_cagr_vs_dd_matched_cash_bp", "portfolio dCAGR (bp/yr)"]
-PORTFOLIO_VIEW = ["candidate", "verdict", "w_star", "cagr_unhedged", "cagr_star", "d_cagr_bp", "maxdd_unhedged",
+PORTFOLIO_VIEW = ["candidate", "verdict", "sample_start", "w_star", "cagr_unhedged", "cagr_star", "d_cagr_bp", "maxdd_unhedged",
                   "maxdd_star", "p_beat_10y", "d_cagr_p50_bp", "rolling10_win_rate", "w_cap",
                   "d_cagr_vs_dd_matched_cash_bp", "beats_deleverage", "calm_year_bleed", "crash_payoff_mean", "robustness"]
-CRITIC_VIEW = ["candidate", "verdict", "critic_sleeve_cagr", "critic_sleeve_sharpe", "critic_alpha", "critic_beta",
-               "dd_gap_vs_cagr_matched_cash", "beats_deleverage", "avg_premium_yr"]
-LABELS = {"w_star": "best weight w*", "cagr_unhedged": "CAGR without it", "cagr_star": "CAGR at w*",
+CRITIC_VIEW = ["candidate", "verdict", "sample_start", "critic_sleeve_cagr", "critic_sleeve_sharpe", "critic_alpha",
+               "critic_beta", "dd_gap_vs_cagr_matched_cash", "beats_deleverage", "avg_premium_yr"]
+LABELS = {"sample_start": "from", "w_star": "best weight w*", "cagr_unhedged": "CAGR without it", "cagr_star": "CAGR at w*",
           "d_cagr_bp": "dCAGR at w* (bp/yr)", "maxdd_unhedged": "max drawdown without it",
           "maxdd_star": "max drawdown at w*", "p_beat_10y": "P(beats going without over 10 years)",
           "d_cagr_p50_bp": "median 25-year dCAGR (bp/yr)",
@@ -40,6 +40,7 @@ def styled(df: pd.DataFrame) -> "pd.io.formats.style.Styler":
     """Percent / bp formats, n/a for NaN, the verdict cell tinted with its status colour (next to its text)."""
     fmt = {c: "{:.2%}" for c in PCT if c in df} | {c: "{:+.0f}" for c in BP if c in df}
     fmt |= {c: "{:.2f}" for c in ("critic_sleeve_sharpe", "critic_beta") if c in df}
+    fmt |= {c: "{:%Y-%m-%d}" for c in ("sample_start",) if c in df}
     out = df.style.format(fmt, na_rep="n/a")
     if "verdict" in df:
         out = out.map(lambda v: f"background-color: {charts.STATUS.get(v, charts.NEUTRAL)}33", subset=["verdict"])
@@ -166,7 +167,8 @@ if ev:
                          for k, e in ev.items()])
     st.plotly_chart(charts.haven_bars(held), key="held")
     st.caption("Each haven at its best weight or, when the best weight is none, at the preset's own or the smallest one "
-               "tested, to show what holding it would have cost.")
+               "tested, to show what holding it would have cost, and over the dates it has (*from* in the tables below): "
+               "to compare two havens like for like, set Start to the later one.")
     st.subheader("Ranking")
     st.caption("From the last Evaluate. w* is each candidate's CAGR-maximizing weight; bp = basis points a year. At "
                "w* = 0 the crash, mean change and premium columns are read at the smallest weight tested. 2020 is a year "

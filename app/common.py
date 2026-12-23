@@ -66,14 +66,15 @@ _incomplete: dict[tuple, float] = {}  # (loader, arguments): when its missing da
 
 def _complete(load: Callable, whole: Callable[[Any], bool], *args: object) -> Any:
     """load(*args), a st.cache_data loader, except that a result that is not `whole` (a source was down) is asked
-    for again after RETRY_S instead of being kept for the 6 h of a good one. Once it is whole, the cached results
-    computed from the partial data go too."""
-    out, key = load(*args), (load.__name__, args)
+    for again after RETRY_S instead of being kept for the 6 h of a good one. Once more of it has arrived, the cached
+    results computed from the partial data go too."""
+    out, key, more = load(*args), (load.__name__, args), False
     if not whole(out) and time.time() - _incomplete.setdefault(key, time.time()) > RETRY_S:
         _incomplete[key] = time.time()
         load.clear(*args)
-        out = load(*args)
-    if whole(out) and _incomplete.pop(key, None) is not None:
+        partial, out = out, load(*args)
+        more = not out.equals(partial)
+    if whole(out) and _incomplete.pop(key, None) is not None or more:
         for f in (sleeve_cached, frontier_cached, evaluate_cached, validation_cached, replica_cached):
             f.clear()
     return out

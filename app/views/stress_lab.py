@@ -109,7 +109,9 @@ with boot_tab:
     if rows:
         st.dataframe(pd.DataFrame(rows).T.rename_axis("mode").style.format("{:.2%}", na_rep="n/a"))
         st.caption("joint: core and haven from the same year; reshuffle: from different years (an insurance payoff's "
-                   "gain must vanish); no_crash: only years above -15%, the cost when no crash comes.")
+                   "gain must vanish); no_crash: only years above -15%, the cost when no crash comes. Reshuffle is no test "
+                   "of a haven that holds stocks itself (a protective put, a collar, Cboe's indices, any haven under "
+                   "relever funding): mixing two different stock years gains by itself.")
 
 with dice_tab:
     spx_annual = scenarios.load_sp500_annual()
@@ -179,7 +181,8 @@ with dice_tab:
                    "growth at any share of crash years." if np.isnan(pi) else "A small position raises growth when the "
                    f"share of crash years is {'above' if above else 'below'} this. A larger one needs "
                    f"{'more' if above else 'fewer'}: see the chart below.")
-        sweep = scenarios.crash_frequency_sweep(pj, cj, hj, np.array(sorted({0.0, round(k_w / 2, 4), round(k_w, 4)})))
+        top = k_w if round(k_w, 4) else 0.05 if mode == "book" else w_s  # at w* = 0, a weight that shows the haven
+        sweep = scenarios.crash_frequency_sweep(pj, cj, hj, np.array(sorted({0.0, round(top / 2, 4), round(top, 4)})))
         st.plotly_chart(charts.crash_freq_chart(sweep))
         st.caption("Each year resets to (1 - w) core + w haven. Regime frequencies: S&P 500 total return 1928 on "
                    "(Damodaran).")
