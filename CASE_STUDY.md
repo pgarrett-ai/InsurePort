@@ -442,50 +442,50 @@ AQR's test (Israelov 2019) asks whether a hedge beats simply holding less equity
 
 ![Collar, relever funding, S&P 500 core](figures/cs_05_relever_spx_collar.png)
 
-**Table t05_relever: hold more equity: relever (L = 1 / (1 - w)) vs carve-out, option sleeves.**
+**Table t05_relever: hold more equity: relever (the sleeve bought on credit) vs carve-out, option sleeves.**
 
-relever: the core levered to 1 / (1 - w) at rf + 50 bp, so the core stays 100% and the sleeve is financed on top (the overlays prot_put and collar hold the core themselves: 1 + w of equity); grid weights above 1/3 dropped.
+relever: 100% in the core at every rebalance and the sleeve on top, bought with a loan of w at rf + 50 bp (the overlays prot_put and collar hold the core themselves: 1 + w of equity); grid weights above 1/3 dropped.
 
 | core | candidate | funding | w_star | gross_exposure | cagr_star | d_cagr_bp | maxdd_star | w_twin | d_cagr_vs_dd_matched_cash_bp | beats_deleverage | verdict |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | spx | universa_model | carve_out | 0.00% | 1 | 10.93% | +0 | -55.25% | 3.33% | -78 | no | not cost-effective |
-| spx | universa_model | relever | 0.00% | 1 | 10.93% | +0 | -55.25% | 3.33% | -77 | no | not cost-effective |
+| spx | universa_model | relever | 0.00% | 1 | 10.93% | +0 | -55.25% | 3.33% | -79 | no | not cost-effective |
 | spx | universa_2023 | carve_out | 0.00% | 1 | 10.93% | +0 | -55.25% | 2.00% | -90 | no | not cost-effective |
 | spx | universa_2023 | relever | 0.00% | 1 | 10.93% | +0 | -55.25% | 2.00% | -92 | no | not cost-effective |
 | spx | dao_ch9 | carve_out | 0.10% | 1 | 11.01% | +8 | -52.07% | 0.10% | +60 | yes | cost-effective (fragile) |
 | spx | dao_ch9 | relever | 0.10% | 1 | 11.02% | +8 | -52.12% | 0.10% | +59 | yes | cost-effective (fragile) |
 | spx | put_spread | carve_out | 0.00% | 1 | 10.93% | +0 | -55.25% | 0.25% | -8 | no | not cost-effective |
-| spx | put_spread | relever | 0.00% | 1 | 10.93% | +0 | -55.25% | 0.25% | -8 | no | not cost-effective |
+| spx | put_spread | relever | 0.00% | 1 | 10.93% | +0 | -55.25% | 0.25% | -9 | no | not cost-effective |
 | spx | prot_put | carve_out | 0.00% | 1 | 10.93% | +0 | -55.25% | 5.00% | -13 | no | not cost-effective |
-| spx | prot_put | relever | 30.00% | 1.3 | 11.34% | +40 | -63.59% | 30.00% | n/a | no | cost-effective (fragile) |
+| spx | prot_put | relever | 30.00% | 1.3 | 11.37% | +44 | -63.47% | 30.00% | n/a | no | cost-effective (fragile) |
 | spx | collar | carve_out | 0.00% | 1 | 10.93% | +0 | -55.25% | 5.00% | -3 | no | not cost-effective |
-| spx | collar | relever | 30.00% | 1.3 | 11.41% | +48 | -60.75% | 30.00% | n/a | no | cost-effective (robust) |
+| spx | collar | relever | 30.00% | 1.3 | 11.45% | +51 | -60.63% | 30.00% | n/a | no | cost-effective (robust) |
 | 6040 | universa_model | carve_out | 0.00% | 1 | 8.80% | +0 | -32.54% | 1.00% | -5 | no | not cost-effective |
 | 6040 | universa_model | relever | 0.00% | 1 | 8.80% | +0 | -32.54% | 1.25% | -7 | no | not cost-effective |
 | 6040 | universa_2023 | carve_out | 0.00% | 1 | 8.80% | +0 | -32.54% | 2.00% | -83 | no | not cost-effective |
-| 6040 | universa_2023 | relever | 0.00% | 1 | 8.80% | +0 | -32.54% | 2.00% | -85 | no | not cost-effective |
+| 6040 | universa_2023 | relever | 0.00% | 1 | 8.80% | +0 | -32.54% | 2.00% | -84 | no | not cost-effective |
 | 6040 | dao_ch9 | carve_out | 0.00% | 1 | 8.80% | +0 | -32.54% | 0.10% | +72 | yes | not cost-effective |
 | 6040 | dao_ch9 | relever | 0.00% | 1 | 8.80% | +0 | -32.54% | 0.10% | +72 | yes | not cost-effective |
 | 6040 | put_spread | carve_out | 0.00% | 1 | 8.80% | +0 | -32.54% | 2.75% | -86 | no | not cost-effective |
-| 6040 | put_spread | relever | 0.00% | 1 | 8.80% | +0 | -32.54% | 3.75% | -118 | no | not cost-effective |
+| 6040 | put_spread | relever | 0.00% | 1 | 8.80% | +0 | -32.54% | 3.75% | -119 | no | not cost-effective |
 | 6040 | prot_put | carve_out | 0.00% | 1 | 8.80% | +0 | -32.54% | 30.00% | -32 | no | not cost-effective |
-| 6040 | prot_put | relever | 30.00% | 1.3 | 9.48% | +68 | -38.75% | 30.00% | n/a | no | cost-effective (robust) |
+| 6040 | prot_put | relever | 30.00% | 1.3 | 9.49% | +69 | -38.86% | 30.00% | n/a | no | cost-effective (robust) |
 | 6040 | collar | carve_out | 0.00% | 1 | 8.80% | +0 | -32.54% | 20.00% | +10 | yes | not cost-effective |
-| 6040 | collar | relever | 30.00% | 1.3 | 9.49% | +69 | -36.40% | 30.00% | n/a | no | cost-effective (robust) |
+| 6040 | collar | relever | 30.00% | 1.3 | 9.49% | +70 | -36.54% | 30.00% | n/a | no | cost-effective (robust) |
 | tech | universa_model | carve_out | 0.00% | 1 | 29.62% | +0 | -64.23% | 3.33% | +108 | yes | not cost-effective |
-| tech | universa_model | relever | 0.00% | 1 | 29.62% | +0 | -64.23% | 3.33% | +132 | yes | not cost-effective |
+| tech | universa_model | relever | 0.00% | 1 | 29.62% | +0 | -64.23% | 3.33% | +108 | yes | not cost-effective |
 | tech | universa_2023 | carve_out | 0.00% | 1 | 29.62% | +0 | -64.23% | 2.00% | +8 | yes | not cost-effective |
-| tech | universa_2023 | relever | 0.00% | 1 | 29.62% | +0 | -64.23% | 2.00% | +13 | yes | not cost-effective |
+| tech | universa_2023 | relever | 0.00% | 1 | 29.62% | +0 | -64.23% | 2.00% | +5 | yes | not cost-effective |
 | tech | dao_ch9 | carve_out | 0.05% | 1 | 29.65% | +4 | -62.84% | 0.05% | +83 | yes | cost-effective (fragile) |
 | tech | dao_ch9 | relever | 0.10% | 1 | 29.67% | +5 | -61.50% | 0.10% | +159 | yes | cost-effective (fragile) |
 | tech | put_spread | carve_out | 0.00% | 1 | 29.62% | +0 | -64.23% | 0.25% | -4 | no | not cost-effective |
-| tech | put_spread | relever | 0.00% | 1 | 29.62% | +0 | -64.23% | 0.25% | -1 | no | not cost-effective |
+| tech | put_spread | relever | 0.00% | 1 | 29.62% | +0 | -64.23% | 0.25% | -5 | no | not cost-effective |
 | tech | prot_put | carve_out | 0.00% | 1 | 29.62% | +0 | -64.23% | 5.00% | +16 | yes | not cost-effective |
-| tech | prot_put | relever | 30.00% | 1.3 | 34.78% | +517 | -71.20% | 30.00% | n/a | no | cost-effective (robust) |
+| tech | prot_put | relever | 30.00% | 1.3 | 34.78% | +517 | -71.84% | 30.00% | n/a | no | cost-effective (robust) |
 | tech | collar | carve_out | 0.00% | 1 | 29.62% | +0 | -64.23% | 5.00% | +33 | yes | not cost-effective |
-| tech | collar | relever | 30.00% | 1.3 | 34.95% | +534 | -69.64% | 30.00% | n/a | no | cost-effective (robust) |
+| tech | collar | relever | 30.00% | 1.3 | 34.95% | +533 | -70.34% | 30.00% | n/a | no | cost-effective (robust) |
 
-Levering the core to 1 / (1 - w) to pay for the hedge does not rescue the premium sleeves: the Universa sleeves and the put spread keep w* = 0.00% under relever funding on all three cores, and the Dao preset gains about what it gains when carved out (+8 bp on the S&P 500 core, +5 bp on the tech core, nothing on the 60/40). The overlays change sign: on the S&P 500 core the protective put reaches +40 bp and the collar +48 bp at 30.00% (gross exposure 1.3), with deeper drawdowns (-63.59% and -60.75%, against -55.25%). Those drawdowns lie outside the T-bill frontier's range, so the drawdown-matched gap is n/a: the test cannot be run. The overlay sleeve holds the core itself, so at 30.00% the portfolio holds 1.3 times the equity with puts on the levered part: the gain is leverage at work, as the tech core shows (+517 bp and +534 bp).
+Buying the hedge on credit, with the core kept whole, does not rescue the premium sleeves: the Universa sleeves and the put spread keep w* = 0.00% under relever funding on all three cores, and the Dao preset gains about what it gains when carved out (+8 bp on the S&P 500 core, +5 bp on the tech core, nothing on the 60/40). The overlays change sign: on the S&P 500 core the protective put reaches +44 bp and the collar +51 bp at 30.00% (gross exposure 1.3), with deeper drawdowns (-63.47% and -60.63%, against -55.25%). Those drawdowns lie outside the T-bill frontier's range, so the drawdown-matched gap is n/a: the test cannot be run. The overlay sleeve holds the core itself, so at 30.00% the portfolio holds 1.3 times the equity with puts on the levered part: the gain is leverage at work, as the tech core shows (+517 bp and +533 bp).
 
 ### 6. Robustness
 
@@ -900,7 +900,7 @@ The Universa sleeve at 3.33% softens every window (2008: -26.35% against -37.00%
 - **"Hold less equity instead" (Israelov 2019; Ilmanen et al. 2020).** Partly supported. On the S&P 500 core five of the six option presets trail the drawdown-matched T-bill mix at the weight held (table t04), while the Dao preset (+60 bp at 0.10%), Treasuries, gold, trend and the real CLL, VXTH and PPUT3M indices beat it. On the tech core five of the six presets beat it. The two scorecards can disagree: on the 60/40 core the Dao preset (+72 bp at 0.10%) and the collar (+10 bp at 20.00%) beat deleveraging without raising CAGR.
 - **"Protection is path-dependent" (Israelov 2019; Verdad 2021).** Supported: moving the roll calendar by 5 to 15 business days moves the Universa sleeve's dCAGR across a 210 bp range, and the Dao preset's +8 bp to anywhere from -85 to +24 bp (table t06c).
 - **"A tiny sleeve pays many times its cost" (Spitznagel).** Seen once under model prices: the Dao preset's Q1 2020 (+90.16% for the portfolio hedged at 0.50%). Held at 0.10%, that quarter leaves +8 bp a year over 36.8 years; at 0.50% the premiums and the added variance outweigh it (-85 bp). The Universa sleeve never delivered the reported crash payoffs (March-December 2008: -19.06% against +9.90% reported).
-- **"The cartoon is priced fair by construction" (the critics' reply to Safe Haven's examples).** Supported: the cartoons reproduce Part One within 1 bp (table t07b), but the priced sleeves' crash-year payoffs are far smaller than the cartoon's, and the cartoon's own gain disappears when its years are reshuffled (+58 bp joint, -75 bp reshuffled).
+- **"The cartoon is priced fair by construction" (the critics' reply to Safe Haven's examples).** Supported: the cartoons reproduce Part One within 1 bp (table t07b), but the priced sleeves do not pay like it (table t07c): all but the Dao preset's earn far less in crash years, the Dao preset's can lose several times its capital in an ordinary year, and the cartoon's own gain disappears when its years are reshuffled (+58 bp joint, -75 bp reshuffled).
 - **"A hedge lets you hold more equity" (Spitznagel; AQR concedes it in principle).** Partly: the overlays turn positive under relever funding, with deeper drawdowns, and the premium sleeves gain nothing from the leverage (table t05).
 
 ## What the data cannot decide
@@ -908,7 +908,7 @@ The Universa sleeve at 3.33% softens every window (2008: -26.35% against -37.00%
 - **Far-wing prices.** The Universa and Dao presets buy puts far out of the money. No free data set holds such quotes across volatility regimes, the validation indices cover only the near-money wing, and table t08 shows the Dao preset's sign flipping with the wing's slope and shape. A real end-of-day chain (`src/insureport/chains.py`) is the way to settle it.
 - **Settlement and fills.** Cboe fills its indices at an intraday VWAP and settles at the AM Special Opening Quotation; the model uses the daily open as a proxy and closing marks, and Cboe's pre-2015 back-history fill convention cannot be identified from closing data. The level gap in table t09 is of this kind.
 - **The volatility risk premium.** The model prices at the variance-swap level (nu 1); a market that sells crash insurance cheaper or dearer than that moves every option verdict (the nu rows of table t08).
-- **The number of crashes.** The options-era sample holds three crash years (table t07c) and a handful of fast crashes, so a result like the Dao preset's rests on one quarter. The bootstraps resample the same few events; they cannot add new ones.
+- **The number of crashes.** The options-era sample holds three crash years (table t07c) and a handful of fast crashes, so a result like the Dao preset's rests on one quarter, and would also be a loss without 2008. The bootstraps resample the same few events; they cannot add new ones.
 - **In-sample choices and hindsight.** w* is chosen on the history it is scored on, the presets come from published descriptions written after the fact, and the tech sample is today's winners.
 - **Universa's record.** It is self-reported and hypothetical, with undisclosed live rules; table t09b uses it for consistency checks only.
 - **The objective.** CAGR, Sharpe ratio and drawdown at equal return are different preferences, and an investor's horizon is not in the price data. The tables show every scorecard and pick none.

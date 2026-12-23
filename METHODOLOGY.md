@@ -476,13 +476,13 @@ Rebalance calendars are the last trading day of each year, quarter or month (a t
 ### 6.4 Funding modes
 
 - **Carve-out** (default): (1 - w) core + w sleeve. The hedge is paid for by holding less of the core.
-- **Relever**: the core is levered to L = 1 / (1 - w), so (1 - w) L = 1 keeps the core at 100% and the sleeve is financed on top, for w up to 1/3 (L up to 1.5):
+- **Relever**: 100% core plus w sleeve, the sleeve bought with a loan of w at the T-bill rate plus 50 bp, for w up to 1/3. This is a core levered to L = 1 / (1 - w), at most 1.5, next to a sleeve of w. Core c, sleeve s and loan b go back to 1, w and w times the portfolio v at each rebalance and grow by their own returns in between, so borrowing to hold T-bills costs about the spread, whatever the core does:
 
 ```text
-r_L,t = L r_t - (L - 1) (rf_{t-1} + 0.005) * days / 360
+v_t = c_t + s_t - b_t,   b_t = b_{t-1} (1 + (rf_{t-1} + 0.005) * days / 360)
 ```
 
-Rows run under relever funding are labelled levered, with gross exposure 1 + w*. An overlay sleeve holds the core itself, so under relever funding it adds equity on top of the full core.
+The 1.25x and 1.5x lines on the Diagnostics page have no sleeve: they are the core levered back to L every day (`portfolio.lever`). Rows run under relever funding are labelled levered, with gross exposure 1 + w*. An overlay sleeve holds the core itself, so under relever funding it adds equity on top of the full core.
 
 ### 6.5 The frontier table
 
@@ -598,7 +598,7 @@ Pinned by tests: the die at 3.333% / -1.530% with Kelly 0.379 against cash; the 
 
 ### 8.2 Sizing
 
-Every candidate is judged at its CAGR-maximizing weight w* on its grid (section 6.6). A haven that cuts drawdowns enough to meet the cap is therefore not forced to a larger weight than one that cannot. The book's comparison rule, sizing every haven to the same 5th-percentile 25-year CAGR, is not implemented yet. At w* = 0 the scores that need a hedged portfolio are read at the smallest grid weight (or, in the case study and the Stress lab, at the preset's own weight when it has one) and say so.
+Every candidate is judged at its CAGR-maximizing weight w* on its grid (section 6.6). A haven that cuts drawdowns enough to meet the cap is therefore not forced to a larger weight than one that cannot. The book's comparison rule, sizing every haven to the same 5th-percentile 25-year CAGR, is not implemented yet. At w* = 0 the sleeve scores (section 8.6, case study t03b) are read at the smallest grid weight; the Stress lab and the case study's cost-effectiveness, robustness and dice tables are read at the preset's own weight when it has one. Each says which.
 
 ### 8.3 Verdict tiers
 
@@ -636,7 +636,7 @@ At w_scores (w*, or the smallest grid weight when w* = 0), in portfolio points: 
 
 [`CASE_STUDY.md`](https://github.com/pgarrett-ai/InsurePort/blob/main/CASE_STUDY.md) runs all 20 candidates on three cores (the S&P 500 TR, a monthly-rebalanced 60/40 of the S&P 500 TR and the 10-year Treasury proxy, and a concentrated five-stock tech sample) from 1990-01-02 to 2026-10-09, with seed 0, a 30% drawdown cap and 2 bp per trade. Under model prices, five of the six model-priced option presets, the TAIL proxy and the real PPUT and CLL index levels have w* = 0 and are not cost-effective on every core: no carved-out weight raised its CAGR. The sixth preset, the *Dao* prototype, adds 8 bp a year to the S&P 500 at 0.10% and 4 bp to the tech core at 0.05%, both fragile: the gain fails without 2020 and on other roll days. On the 60/40 core, trend, gold, VXTH and the real PPUT3M index reach w* = 100%: they beat the 60/40 by replacing it, and their volatility tax rises rather than falls, so that gain is equity-like return, not insurance. At 3.33% on the S&P 500 core the Universa-style sleeve gives up 196 bp of arithmetic return to save 25 bp of volatility tax, a dCAGR of -172 bp, and it beats the unhedged index in 0.56% of rolling 10-year windows. The other positive weights on the S&P 500 core are gold (35%, +35 bp, fragile), trend (65%, +23 bp, not cost-effective because its bootstrap median is negative) and VXTH (10%, +1 bp, fragile).
 
-The critics' tests mostly point the same way on this pricer: on the S&P 500 core five of the six option presets trail the drawdown-matched T-bill mix at the weight held, while the *Dao* preset (+60 bp at 0.10%), Treasuries, gold, trend and the real CLL, VXTH and PPUT3M indices beat it. On the tech core five of the six presets beat it. Financed on top of a fully invested core, the protective put and the collar turn positive (+40 and +48 bp at 30%) with deeper drawdowns, and the premium sleeves gain nothing from the leverage. The cartoons reproduce Universa's Part One within 1 bp, but the priced sleeves do not pay like the cartoon: in estimated mode even a small position in the Universa-style sleeve needs crashes in 35.19% of years to break even. The far out-of-the-money results are the least certain: the *Dao* preset's dCAGR at 0.50% runs from -331 to +498 bp across one-at-a-time pricing assumptions, and the roll calendar alone moves its 8 bp gain at 0.10% to anywhere from -85 to +24 bp. These verdicts hold under model prices, and the model's far wing is what decides them.
+The critics' tests mostly point the same way on this pricer: on the S&P 500 core five of the six option presets trail the drawdown-matched T-bill mix at the weight held, while the *Dao* preset (+60 bp at 0.10%), Treasuries, gold, trend and the real CLL, VXTH and PPUT3M indices beat it. On the tech core five of the six presets beat it. Financed on top of a fully invested core, the protective put and the collar turn positive (+44 and +51 bp at 30%) with deeper drawdowns, and the premium sleeves gain nothing from the leverage. The cartoons reproduce Universa's Part One within 1 bp, but the priced sleeves do not pay like the cartoon: in estimated mode even a small position in the Universa-style sleeve needs crashes in 35.19% of years to break even. The far out-of-the-money results are the least certain: the *Dao* preset's dCAGR at 0.50% runs from -331 to +498 bp across one-at-a-time pricing assumptions, and the roll calendar alone moves its 8 bp gain at 0.10% to anywhere from -85 to +24 bp. These verdicts hold under model prices, and the model's far wing is what decides them.
 
 ## 10. Limitations and disclosures
 
