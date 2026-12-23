@@ -38,8 +38,11 @@ CASE_TABLES = ROOT / "figures" / "case_study_tables.md"
 SAMPLE_NAMES = {"sp500.csv": "S&P 500 index (total return)", "voo_bnd_60_40.csv": "60/40: VOO and BND",
                 "tech_concentrated.csv": "Concentrated tech: AAPL, MSFT, NVDA, AMZN, GOOGL"}
 KEEP = {"persist_state": "session"}  # for every keyed widget: Streamlit otherwise drops its value on a page switch
-BELOW_ALL = ("A year below -100% means that the portfolio refilled the sleeve within the year and lost that money too: "
-             "the figure is what the sleeve did to the portfolio's year, divided by its weight.")
+BELOW_ALL = {  # by funding: what a haven's year below -100% means
+    "carve_out": "A year below -100% means that the portfolio refilled the sleeve within the year and lost that money "
+                 "too: the figure is what the sleeve did to the portfolio's year, divided by its weight.",
+    "relever": "A year below -100% is more than the sleeve's own loss: under relever funding the figure also holds the "
+               "core exposure that the financing keeps, less its cost, and any refill of the sleeve within the year."}
 MIN_DAYS = 250  # a year: growth "a year" from less is an extrapolation, not a measurement
 MAX_UPLOAD = 1_000_000  # bytes: the holdings CSV is a trust boundary
 # build_sleeve's px: the catalog's ETF sources and the 60/40 reference's AGG
@@ -254,7 +257,8 @@ def settings_sidebar(optional: bool = False) -> dict | None:
     dd_cap = sb.slider("Drawdown cap (%)", 5, 60, int(DEFAULTS["dd_cap"] * 100), key="set_dd_cap", **KEEP,
                        help="Sizes w_cap and the AQR deleverage twins; w* is the uncapped CAGR maximum.") / 100
     rebalance = sb.selectbox("Rebalance", ("preset", *catalog.REBALANCE), key="set_rebalance", **KEEP,
-                             help="'preset' keeps each candidate's own calendar; anything else overrides them all.")
+                             help="'preset' keeps each candidate's own calendar; anything else overrides them, but "
+                                  "'events' (option roll days) only those that hold options.")
     band = sb.number_input("Rebalance band (relative; 0 = calendar only)", 0.0, 1.0, float(DEFAULTS["band"] or 0.0),
                            0.05, key="set_band", **KEEP)
     tc = sb.number_input("Transaction cost (bp per trade)", 0.0, 100.0, DEFAULTS["tc"] * 1e4, 0.5,
@@ -358,6 +362,13 @@ def delta(bp: float, unit: str) -> dict:
     """st.metric's delta arguments for a change in basis points; no arrow and no colour when it rounds to zero."""
     bp = round(float(bp), 0) + 0.0  # + 0.0: no "-0"
     return {"delta": f"{bp:+.0f} {unit}"} | ({"delta_color": "off", "delta_arrow": "off"} if bp == 0 else {})
+
+
+def rebalance_rule(c: Candidate, s: dict) -> str:
+    """The candidate's rebalance rule under the sidebar's setting: its own for "preset", and for "events" (the option
+    roll days) when it holds no options, which would otherwise never be rebalanced."""
+    own = s["rebalance"] == "preset" or (s["rebalance"] == "events" and c.spec is None)
+    return c.rebalance if own else s["rebalance"]
 
 
 def require_portfolio() -> tuple[Portfolio, pd.Series]:

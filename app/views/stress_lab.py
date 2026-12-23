@@ -34,7 +34,7 @@ key = st.selectbox("Candidate", keys, key="stress_candidate", **common.KEEP,
 if key in ev:
     args = ev[key]["args"]
 else:
-    c0 = CANDIDATES[key] if s["rebalance"] == "preset" else replace(CANDIDATES[key], rebalance=s["rebalance"])
+    c0 = replace(CANDIDATES[key], rebalance=common.rebalance_rule(CANDIDATES[key], s))
     args = common.eval_args(c0, s, common.coverage(metrics.downside_beta(core.iloc[1:], mkt["spxtr"].pct_change())))
 c = common.candidate_from_tuple(args.params)
 try:
@@ -72,8 +72,9 @@ with frontier_tab:
     gap = row["dd_gap_vs_cagr_matched_cash"]
     col.metric("Max-DD vs CAGR-matched T-bills", "n/a" if np.isnan(gap) else f"{gap:+.1%}",
                help="Max drawdown minus that of the divested T-bill twin with the same CAGR (> 0: it falls less).")
-    st.caption(f"The twins are measured at w_cap (w* when no weight meets the cap). Beats deleverage: "
-               f"{'yes' if row['beats_deleverage'] else 'no'}.")
+    at = ("w_cap" if row["w_twin"] == row["w_cap"] else f"the weight held, {row['w_twin']:.2%}, because w_cap is "
+          + ("n/a" if np.isnan(row["w_cap"]) else "0"))
+    st.caption(f"The twins are measured at {at}. Beats deleverage: {'yes' if row['beats_deleverage'] else 'no'}.")
 
 with boot_tab:
     bcal = cal if len(cal) >= 2 else catalog.rebalance_calendar(nav.index, "annual")  # buy-and-hold: yearly periods
@@ -141,7 +142,7 @@ with dice_tab:
                    f"w = {w_s:.2%}) per regime; the sample has {full} "
                    f"({', '.join(f'{k}: {v} yr' for k, v in zip(reg['label'], n))}); fill empty regimes by hand.")
         if (haven_j < -1.005).any():
-            st.caption(common.BELOW_ALL + " The dice apply it unchanged at every weight, so their Kelly weight and "
+            st.caption(common.BELOW_ALL[args.funding] + " The dice apply it unchanged at every weight, so their Kelly weight and "
                        "verdict can differ from the Frontier tab's, which come from the actual days.")
         ek = f"dice:estimated:{hash((args, common.fingerprint(core)))}"  # hand edits belong to this backtest only
     tbl = common.kept_editor(pd.DataFrame({"regime": reg["label"], "p": reg["freq"], "core": core_j, "haven": haven_j}),

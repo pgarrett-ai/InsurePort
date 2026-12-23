@@ -721,6 +721,27 @@ def test_dice_asks_for_valid_probabilities(patched, p0):
     assert any("must add up to 100%" in w.value for w in at.tabs[2].warning) and _charts(at.tabs[2]) == 1
 
 
+def test_events_rebalancing_is_for_havens_with_options(patched):
+    # option roll days: a haven without options would never be rebalanced, and its implied years would be nonsense
+    events = dict(common.DEFAULTS, rebalance="events")
+    assert common.rebalance_rule(CANDIDATES["tbills"], events) == "annual"
+    assert common.rebalance_rule(CANDIDATES["universa_model"], events) == "events"
+    assert common.rebalance_rule(CANDIDATES["tbills"], dict(events, rebalance="monthly")) == "monthly"
+    at = _seeded("candidates")
+    at.session_state["settings"] = events
+    at.run()
+    at.multiselect(key="picks").set_value(["tbills", "universa_model"]).run()
+    at.button(key="evaluate").click().run()
+    assert not at.exception and any("this haven holds no options" in c.value for c in at.caption)
+    ev = at.session_state["evaluated"]
+    assert [common.candidate_from_tuple(ev[k]["args"].params).rebalance for k in ("tbills", "universa_model")] == [
+        "annual", "events"]
+    at = _seeded("candidates").run()
+    at.multiselect(key="picks").set_value(["tbills", "universa_model"]).run()
+    assert "events" not in at.selectbox(key="tbills:rebalance").options
+    assert "events" in at.selectbox(key="universa_model:rebalance").options
+
+
 def test_short_samples_ask_for_wider_dates(patched):
     for page in ("diagnostics", "candidates", "stress_lab"):
         at = _seeded(page)

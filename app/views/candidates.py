@@ -50,11 +50,13 @@ def edit(c: Candidate, s: dict, beta_down: float) -> tuple[Candidate, float]:
     cover = common.coverage(beta_down)
     st.caption(c.note)
     if s["rebalance"] == "preset":
-        reb = st.selectbox("Rebalance", REBALANCE, index=REBALANCE.index(c.rebalance), key=f"{c.key}:rebalance",
-                           **common.KEEP)
+        rules = [r for r in REBALANCE if c.spec or r != "events"]  # events = option roll days
+        reb = st.selectbox("Rebalance", rules, index=rules.index(c.rebalance), key=f"{c.key}:rebalance", **common.KEEP)
     else:
-        reb = s["rebalance"]
-        st.caption(f"Rebalance: {reb} (the sidebar's setting overrides the preset's {c.rebalance}).")
+        reb = common.rebalance_rule(c, s)
+        st.caption(f"Rebalance: {reb} (the sidebar's setting overrides the preset's {c.rebalance})."
+                   if reb == s["rebalance"] else f"Rebalance: {reb}, the preset's: the sidebar's \"events\" are option "
+                   "roll days, and this haven holds no options.")
     if c.spec is None:
         return replace(c, rebalance=reb), cover
     legs = []
@@ -158,8 +160,8 @@ if ev:
     st.subheader("Ranking")
     st.caption("From the last Evaluate. w* is each candidate's CAGR-maximizing weight; bp = basis points a year. At "
                "w* = 0 the crash, calm-year and premium columns are read at the smallest weight tested. The comparisons "
-               "with T-bills and with holding less equity are read at the best weight within the drawdown cap (at w* "
-               "when no weight meets the cap: n/a).")
+               "with T-bills and with holding less equity are read at the best weight within the drawdown cap or, "
+               "where that is n/a or 0, at the weight in the chart above.")
     st.markdown("**Portfolio view** (Spitznagel): does the whole portfolio compound faster with the haven?")
     st.dataframe(styled(table[PORTFOLIO_VIEW]), hide_index=True, column_config=LABELS)
     st.markdown("**Critic view** (AQR): the sleeve on its own, and the divested T-bill twin with the same CAGR.")
@@ -210,7 +212,7 @@ if ev:
             haven = scenarios.implied_haven(years[0.0], years[w], w)
             st.plotly_chart(charts.payoff_scatter(haven, spx, CANDIDATES[k].name), key=f"payoff:{k}")
             if (haven < -1.005).any():
-                st.caption(common.BELOW_ALL)
+                st.caption(common.BELOW_ALL[e["args"].funding])
 
     with st.expander("Notes and caveats per candidate"):
         for _, r in table.iterrows():
