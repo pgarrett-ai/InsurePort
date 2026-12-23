@@ -23,10 +23,11 @@ st.title("Stress lab")
 p, core = common.require_portfolio()
 s, mkt = common.settings(), common.market()
 ev = common.evaluated(core)
-ranked = catalog.rank([e["row"] for e in ev.values()])["candidate"].tolist() if ev else []  # best first
-keys = [*ranked, *(k for k in CANDIDATES if k not in ev)]
-key = st.selectbox("Candidate", keys, index=keys.index(ranked[0] if ranked else "universa_model"),
-                   key="stress_candidate",
+last = st.session_state.get("evaluated") or {}  # still ranks the picker after a settings change empties ev
+ranked = catalog.rank([e["row"] for e in last.values()])["candidate"].tolist() if last else []  # best first
+keys = [*ranked, *(k for k in CANDIDATES if k not in last)]
+common.follow("stress_candidate", ranked[0] if ranked else "universa_model")
+key = st.selectbox("Candidate", keys, key="stress_candidate", **common.KEEP,
                    format_func=lambda k: CANDIDATES[k].name + (" (as evaluated)" if k in ev else " (preset)"),
                    help="Evaluated candidates keep their Candidates-page parameters; the others run at their presets.")
 if key in ev:
@@ -44,9 +45,11 @@ except (ValueError, KeyError) as e:
     st.stop()
 table, nav, w_star = row["_table"], row["_nav"], row["w_star"]
 w_s = row["w_scores"]  # w*, or the smallest grid weight when w* = 0
+held = catalog.ce_point(row)  # what a rejected haven costs, as on the Overview and Candidates
 start, end = nav.index[0], nav.index[-1]
 st.caption(f"{row['verdict']}: w* = {w_star:.2%}, dCAGR {row['d_cagr_bp']:+.0f} bp/yr over {start:%Y-%m-%d} to "
-           f"{end:%Y-%m-%d} ({row['years']:.1f} years), {args.funding} funding.")
+           f"{end:%Y-%m-%d} ({row['years']:.1f} years), {args.funding} funding."
+           + ("" if w_star > 0 else f" Held at {held['w_eval']:.2%} it changes growth by {held['d_cagr_bp']:+.0f} bp/yr."))
 if c.model_priced:
     common.note("model-priced")
 common.launch_note(c, start)
@@ -103,15 +106,18 @@ with dice_tab:
     reg = scenarios.regime_table(spx_annual)
     st.plotly_chart(charts.regime_table_fig(reg))
     mode = st.radio("Haven returns per regime", ("book", "estimated"), horizontal=True, key="dice_mode",
+                    **common.KEEP,
                     format_func=lambda m: {"book": "book: a cartoon haven",
                                            "estimated": "estimated: this candidate's backtest"}[m])
     p_crash = float(reg.at[0, "freq"])
     if mode == "book":
-        haven = st.selectbox("Cartoon haven", list(scenarios.BOOK_HAVENS), key="dice_haven")
+        haven = st.selectbox("Cartoon haven", list(scenarios.BOOK_HAVENS), key="dice_haven",
+                             **common.KEEP)
         payoff = None
         if haven == "insurance":
             payoff = st.slider("Insurance payoff in a crash year (x the premium)", 0.0, 30.0,
                                round((1 - p_crash) / p_crash, 1), 0.5, key="dice_payoff",
+                               **common.KEEP,
                                help="Default: the zero-mean payoff (1 - p) / p; it loses 100% in every other year.")
         core_j, haven_j = reg["mean_ret"].to_numpy(float), scenarios.book_haven(haven, p_crash, payoff)
         ek = f"dice:book:{haven}:{payoff}"  # a fresh table per cartoon and payoff
@@ -125,8 +131,8 @@ with dice_tab:
                    f"w = {w_s:.2%}) per regime over the sample "
                    f"({', '.join(f'{k}: {v} yr' for k, v in zip(reg['label'], n))}); fill empty regimes by hand.")
         ek = f"dice:estimated:{hash((args, common.fingerprint(core)))}"  # hand edits belong to this backtest only
-    tbl = st.data_editor(pd.DataFrame({"regime": reg["label"], "p": reg["freq"], "core": core_j, "haven": haven_j}),
-                         disabled=["regime"], hide_index=True, key=ek)
+    tbl = common.kept_editor(pd.DataFrame({"regime": reg["label"], "p": reg["freq"], "core": core_j, "haven": haven_j}),
+                             "dice_table", ek, disabled=["regime"], hide_index=True)
     pj, cj, hj = (tbl[k].to_numpy(float) for k in ("p", "core", "haven"))
     if np.isnan(np.r_[cj, hj][np.r_[pj, pj] > 0]).any():
         st.warning("A regime with a probability has no return: fill it in the table.")

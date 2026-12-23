@@ -3,3 +3,9 @@ maxUploadSize = 1
 
 [theme]
 base = "dark"
+primaryColor = "#2a78d6"
+backgroundColor = "#0f1b2a"
+secondaryBackgroundColor = "#1a2a3d"
+textColor = "#e6ebf1"
+headingFont = "serif"
+headingFontSizes = ["2.4rem", "1.6rem", "1.25rem", "1.1rem", "1rem", "0.9rem"]

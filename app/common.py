@@ -10,6 +10,8 @@ travel as an EvalArgs (eval_args), stored with its Evaluate result. The pages ca
 """
 
 import dataclasses
+import io
+import logging
 from datetime import date
 from pathlib import Path
 from typing import NamedTuple
@@ -22,11 +24,17 @@ from streamlit.runtime.uploaded_file_manager import UploadedFile
 from insureport import catalog, chains, data, pricing, replicate, scenarios
 from insureport.backtest import Policy
 from insureport.catalog import CANDIDATES, Candidate
-from insureport.portfolio import Portfolio
+from insureport.portfolio import Portfolio, core_returns, parse_holdings, to_portfolio
 from insureport.sleeves import Leg, OptionSpec
+
+log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLES = ROOT / "samples"
+CASE_TABLES = ROOT / "figures" / "case_study_tables.md"
+SAMPLE_NAMES = {"sp500.csv": "S&P 500 index (total return)", "voo_bnd_60_40.csv": "60/40: VOO and BND",
+                "tech_concentrated.csv": "Concentrated tech: AAPL, MSFT, NVDA, AMZN, GOOGL"}
+KEEP = {"persist_state": "session"}  # for every keyed widget: Streamlit otherwise drops its value on a page switch
 MAX_UPLOAD = 1_000_000  # bytes: the holdings CSV is a trust boundary
 # build_sleeve's px: the catalog's ETF sources and the 60/40 reference's AGG
 HAVEN_ETFS = tuple(sorted({c.source for c in CANDIDATES.values() if c.kind == "etf" or c.key == "sixty_forty"}))
@@ -191,26 +199,29 @@ def settings_sidebar() -> dict:
     first, last = mkt.index[0].date(), mkt.index[-1].date()
     sb = st.sidebar
     sb.header("Settings")
-    start = sb.date_input("Start", value=max(DEFAULTS["start"], first), min_value=first, max_value=last, key="set_start")
-    end = sb.date_input("End", value=last, min_value=first, max_value=last, key="set_end")
-    dd_cap = sb.slider("Drawdown cap (%)", 5, 60, int(DEFAULTS["dd_cap"] * 100), key="set_dd_cap",
+    start = sb.date_input("Start", value=max(DEFAULTS["start"], first), min_value=first, max_value=last,
+                          key="set_start", **KEEP)
+    end = sb.date_input("End", value=last, min_value=first, max_value=last, key="set_end", **KEEP)
+    dd_cap = sb.slider("Drawdown cap (%)", 5, 60, int(DEFAULTS["dd_cap"] * 100), key="set_dd_cap", **KEEP,
                        help="Sizes w_cap and the AQR deleverage twins; w* is the uncapped CAGR maximum.") / 100
-    rebalance = sb.selectbox("Rebalance", ("preset", *catalog.REBALANCE), key="set_rebalance",
+    rebalance = sb.selectbox("Rebalance", ("preset", *catalog.REBALANCE), key="set_rebalance", **KEEP,
                              help="'preset' keeps each candidate's own calendar; anything else overrides them all.")
     band = sb.number_input("Rebalance band (relative; 0 = calendar only)", 0.0, 1.0, float(DEFAULTS["band"] or 0.0),
-                           0.05, key="set_band")
-    tc = sb.number_input("Transaction cost (bp per trade)", 0.0, 100.0, DEFAULTS["tc"] * 1e4, 0.5, key="set_tc") / 1e4
-    leverage = sb.toggle("Allow leverage", value=DEFAULTS["leverage"], key="set_leverage",
+                           0.05, key="set_band", **KEEP)
+    tc = sb.number_input("Transaction cost (bp per trade)", 0.0, 100.0, DEFAULTS["tc"] * 1e4, 0.5,
+                         key="set_tc", **KEEP) / 1e4
+    leverage = sb.toggle("Allow leverage", value=DEFAULTS["leverage"], key="set_leverage", **KEEP,
                          help="Unlocks relever funding (equity kept at 100%, the sleeve financed at rf + 50 bp) and the "
                               "'hold more equity' lines (1.25x, 1.5x) on Diagnostics.")
-    funding = sb.radio("Funding", FUNDING, FUNDING.index(DEFAULTS["funding"]), key="set_funding", disabled=not leverage,
-                       horizontal=True,
+    funding = sb.radio("Funding", FUNDING, FUNDING.index(DEFAULTS["funding"]), key="set_funding", **KEEP,
+                       disabled=not leverage, horizontal=True,
                        help="carve_out: (1 - w) core + w sleeve; relever: the core levered to 1 / (1 - w).")
     with sb.expander("Pricing assumptions"):
-        m = st.number_input("SKEW multiplier m", 0.0, 3.0, float(DEFAULTS["m"]), 0.05, key="set_m")
-        nu = st.number_input("Vol multiplier nu", 0.5, 2.0, float(DEFAULTS["nu"]), 0.05, key="set_nu")
-        h = st.number_input("Half-spread h (x mid)", 0.0, 0.5, float(DEFAULTS["h"]), 0.01, key="set_h")
-        offset = st.number_input("Roll offset (business days)", 0, 20, int(DEFAULTS["offset"]), 1, key="set_offset")
+        m = st.number_input("SKEW multiplier m", 0.0, 3.0, float(DEFAULTS["m"]), 0.05, key="set_m", **KEEP)
+        nu = st.number_input("Vol multiplier nu", 0.5, 2.0, float(DEFAULTS["nu"]), 0.05, key="set_nu", **KEEP)
+        h = st.number_input("Half-spread h (x mid)", 0.0, 0.5, float(DEFAULTS["h"]), 0.01, key="set_h", **KEEP)
+        offset = st.number_input("Roll offset (business days)", 0, 20, int(DEFAULTS["offset"]), 1,
+                                 key="set_offset", **KEEP)
     with st.spinner("Validating the option pricer against Cboe PPUT / PPUT3M / CLL..."):
         try:  # the replicas fill on Cboe's convention (mid + FILL_ADD through 2015), h = 0: h is the strategies' spread
             v = validation_cached(float(m), float(nu), 0.0)
@@ -236,9 +247,51 @@ def window(x: pd.Series) -> pd.Series:
     return x.loc[pd.Timestamp(s["start"]) : None if s["end"] is None else pd.Timestamp(s["end"])]
 
 
+def load_portfolio(h: pd.DataFrame, cash: float = 0.0, value: float = 1_000_000.0, proxy: bool = False) -> None:
+    """Build the holdings h (parse_holdings' table) into session state (portfolio, core_r, proxied) and drop the
+    previous portfolio's results. value sizes a weights portfolio; shares are valued at their last prices. Raises
+    ValueError for a ticker without prices or holdings that share no date."""
+    tickers = tuple(sorted(t for t in h["ticker"] if t != "CASH"))
+    mkt = market()
+    px = prices_cached(tickers) if tickers else pd.DataFrame()
+    unknown = [t for t in tickers if t not in px.columns]
+    if unknown:
+        raise ValueError(f"unknown tickers (no price data): {', '.join(unknown)}. Fix or remove them and build again")
+    p = to_portfolio(h, px.ffill().iloc[-1] if len(px) else None, cash)
+    p = p if p.value is not None else dataclasses.replace(p, value=value)
+    core, proxied = core_returns(p, px, mkt["rf"], spxtr=mkt["spxtr"], proxy_fill=proxy)
+    st.session_state.update(portfolio=p, core_r=core, proxied=proxied)
+    for k in ("evaluated", "evaluated_on", "evaluated_args", "sensitivity"):
+        st.session_state.pop(k, None)
+
+
+def preload() -> None:
+    """The S&P 500 sample as the session's first portfolio, so no live page opens empty. If it cannot be built (no
+    prices), the pages point to the Portfolio page as they do without one."""
+    if "portfolio" not in st.session_state:
+        try:
+            load_portfolio(parse_holdings((SAMPLES / "sp500.csv").read_text(encoding="utf-8")))
+        except (OSError, ValueError) as e:
+            log.warning("the S&P 500 sample was not preloaded: %s", e)
+
+
+def kept_editor(df: pd.DataFrame, slot: str, key: str, **kw: object) -> pd.DataFrame:
+    """st.data_editor whose edits survive a page switch (it has no persist_state). session_state[slot] holds (key,
+    the table this visit started from, the latest table): reopening the page starts from the latest one, another
+    key from its own df. Until the first edit the latest table is df itself: the editor's identity hashes its data,
+    and the copy it returns can differ in dtype, which would drop that edit."""
+    kept = st.session_state.get(slot)
+    if kept is not None and kept[0] == key:
+        df = kept[1] if key in st.session_state else kept[2]
+    edited = st.data_editor(df, key=key, **kw)
+    changed = any(st.session_state[key].values())  # edited_rows, added_rows, deleted_rows
+    st.session_state[slot] = (key, df, edited.reset_index(drop=True) if changed else df)
+    return edited
+
+
 def require_portfolio() -> tuple[Portfolio, pd.Series]:
-    """The loaded Portfolio and its core returns inside the sidebar's dates; st.stop() with a pointer to the
-    Portfolio page when none is loaded (or the dates leave fewer than two days)."""
+    """The loaded Portfolio and its core returns inside the sidebar's dates, named in a caption; st.stop() with a
+    pointer to the Portfolio page when none is loaded (or the dates leave fewer than two days)."""
     if "portfolio" not in st.session_state:
         st.warning("No portfolio loaded yet: build one on the **Portfolio** page first.")
         st.stop()
@@ -247,7 +300,11 @@ def require_portfolio() -> tuple[Portfolio, pd.Series]:
         st.warning("The sidebar's dates leave fewer than two days of the portfolio's history (see the **Portfolio** "
                    "page for its sample).")
         st.stop()
-    return st.session_state["portfolio"], core
+    p = st.session_state["portfolio"]
+    top = sorted(p.weights.items(), key=lambda kv: -kv[1])
+    st.caption("Portfolio: " + ", ".join(f"{'S&P 500 TR' if t == '^SP500TR' else t} {w:.0%}" for t, w in top[:6])
+               + (f" and {len(top) - 6} more" if len(top) > 6 else "") + ". Change it on the Portfolio page.")
+    return p, core
 
 
 def read_upload(f: UploadedFile) -> str:
@@ -259,6 +316,32 @@ def read_upload(f: UploadedFile) -> str:
         return f.getvalue().decode("utf-8-sig")
     except UnicodeDecodeError as e:
         raise ValueError(f"not UTF-8 text ({e})") from None
+
+
+def case_table(tid: str) -> pd.DataFrame:
+    """One table of the committed case study (its id in figures/case_study_tables.md, e.g. "t10_scenarios"), as
+    printed: "3.33%" stays text (pct reads it), "+35" is a number, "n/a" is NaN."""
+    section = CASE_TABLES.read_text(encoding="utf-8").split(f"## {tid}:", 1)[1].split("\n## ", 1)[0]
+    lines = [line.strip().strip("|") for line in section.splitlines() if line.startswith("|")]
+    return pd.read_csv(io.StringIO("\n".join([lines[0], *lines[2:]])), sep=r"\s*\|\s*", engine="python",
+                       skipinitialspace=True).rename(columns=str.strip)
+
+
+def pct(x: str) -> float:
+    """A printed percentage as a fraction: "-26.35%" -> -0.2635."""
+    return float(x.rstrip("%")) / 100
+
+
+def follow(key: str, default: object) -> None:
+    """Give the widget `key` a default that moves with the portfolio and its settings: another portfolio always brings
+    its own default, a changed setting only replaces a value still at the old default, so the user's own choice stays.
+    Call before the widget, which takes no value."""
+    owner = fingerprint(st.session_state["core_r"])  # the whole history, not the sidebar's window
+    owner_was, default_was = st.session_state.get(f"default:{key}", (owner, default))
+    if key not in st.session_state or owner_was != owner or (
+            default_was != default and st.session_state[key] == default_was):
+        st.session_state[key] = default
+    st.session_state[f"default:{key}"] = (owner, default)
 
 
 def note(text: str) -> None:

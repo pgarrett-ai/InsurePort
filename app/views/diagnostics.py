@@ -69,8 +69,8 @@ c[0].metric("HHI", f"{d['hhi']:.3f}")
 c[1].metric("Effective N", f"{d['eff_n']:.1f}")
 c[2].metric("Top holding", f"{d['top1']:.0%}")
 c[3].metric("Top 5", f"{d['top5']:.0%}")
-st.caption("Of the non-cash weights. Index puts hedge beta, not single-name risk: a concentrated book keeps its own "
-           "crashes.")
+st.caption("Of the non-cash weights; an index or a fund counts as one holding. Index puts hedge beta, not single-name "
+           "risk: a book of a few stocks keeps its own crashes.")
 
 st.subheader("Hedge notional")
 hedge = d["hedge"]
