@@ -295,6 +295,8 @@ Every w* of 0 was checked at a tenth of the candidate's smallest grid weight too
 <details>
 <summary>Table t03b_sleeve_scores: sleeve scores at w_scores (w*, or the smallest grid weight), portfolio points (click to expand)</summary>
 
+shock20_pnl: an S&P 500 portfolio's P&L over a -20% month with VIX at 55 after it, the same on every core; at 3.33% where the grid holds it, else at w_scores.
+
 | core | candidate | w_scores | calm_year_bleed | crash_payoff_mean | crash_payoff_fast | crash_payoff_slow | avg_premium_yr | avg_coverage | attr_crash_bp | attr_noncrash_bp | shock20_pnl |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | spx | universa_model | 0.25% | -0.18% | 0.41% | 0.52% | 0.16% | 0.17% | 102.84% | +2 | -16 | -12.20% |
@@ -564,6 +566,8 @@ Buying the hedge on credit, with the core kept whole, does not rescue the premiu
 <details>
 <summary>Table t06b_decades: dCAGR at w_eval by decade (bp/yr) (click to expand)</summary>
 
+n/a: less than a year of the decade is in the sample.
+
 | core | candidate | w_eval | d_1990s_bp | d_2000s_bp | d_2010s_bp | d_2020s_bp |
 |---|---|---|---|---|---|---|
 | spx | universa_model | 3.33% | -280 | -41 | -242 | -135 |
@@ -574,7 +578,7 @@ Buying the hedge on credit, with the core kept whole, does not rescue the premiu
 | spx | collar | 5.00% | -27 | +0 | -34 | -32 |
 | spx | pput_idx | 5.00% | -30 | +0 | -19 | -15 |
 | spx | pput3m_idx | 5.00% | n/a | -1 | -19 | -10 |
-| spx | cll_idx | 5.00% | n/a | +21 | -29 | -24 |
+| spx | cll_idx | 5.00% | n/a | n/a | -29 | -24 |
 | spx | vxth_idx | 10.00% | n/a | +52 | -46 | +39 |
 | spx | tail | 5.00% | n/a | n/a | -101 | -111 |
 | spx | tail_proxy | 5.00% | -107 | +59 | -99 | -123 |
@@ -584,7 +588,7 @@ Buying the hedge on credit, with the core kept whole, does not rescue the premiu
 | spx | ief | 5.00% | n/a | +25 | -42 | -79 |
 | spx | gold | 35.00% | n/a | +674 | -331 | +58 |
 | spx | trend | 65.00% | -12 | +356 | -180 | -181 |
-| spx | dbmf | 5.00% | n/a | n/a | -25 | -18 |
+| spx | dbmf | 5.00% | n/a | n/a | n/a | -18 |
 | spx | sixty_forty | 40.00% | -387 | +377 | -383 | -597 |
 | 6040 | universa_model | 3.33% | -267 | -88 | -232 | -118 |
 | 6040 | universa_2023 | 2.00% | -168 | -96 | -140 | -54 |
@@ -594,7 +598,7 @@ Buying the hedge on credit, with the core kept whole, does not rescue the premiu
 | 6040 | collar | 5.00% | -15 | -3 | -19 | -20 |
 | 6040 | pput_idx | 5.00% | -10 | -19 | -1 | +18 |
 | 6040 | pput3m_idx | 100.00% | n/a | -164 | -33 | +452 |
-| 6040 | cll_idx | 5.00% | n/a | +76 | -11 | +9 |
+| 6040 | cll_idx | 5.00% | n/a | n/a | -11 | +9 |
 | 6040 | vxth_idx | 100.00% | n/a | +79 | -119 | +694 |
 | 6040 | tail | 5.00% | n/a | n/a | -84 | -81 |
 | 6040 | tail_proxy | 5.00% | -89 | +20 | -84 | -92 |
@@ -604,7 +608,7 @@ Buying the hedge on credit, with the core kept whole, does not rescue the premiu
 | 6040 | ief | 5.00% | n/a | +8 | -27 | -47 |
 | 6040 | gold | 100.00% | n/a | +1606 | -711 | +675 |
 | 6040 | trend | 100.00% | +370 | +162 | +75 | +376 |
-| 6040 | dbmf | 60.00% | n/a | n/a | -37 | +71 |
+| 6040 | dbmf | 60.00% | n/a | n/a | n/a | +71 |
 | 6040 | sixty_forty | 40.00% | -241 | +186 | -251 | -339 |
 | tech | universa_model | 3.33% | -344 | +7 | -284 | -216 |
 | tech | universa_2023 | 2.00% | -237 | -121 | -183 | -112 |
@@ -614,7 +618,7 @@ Buying the hedge on credit, with the core kept whole, does not rescue the premiu
 | tech | collar | 5.00% | -38 | +2 | -44 | -45 |
 | tech | pput_idx | 5.00% | -108 | -71 | -82 | -103 |
 | tech | pput3m_idx | 5.00% | n/a | -122 | -82 | -96 |
-| tech | cll_idx | 5.00% | n/a | -1119 | -92 | -108 |
+| tech | cll_idx | 5.00% | n/a | n/a | -92 | -108 |
 | tech | vxth_idx | 5.00% | n/a | -37 | -84 | -80 |
 | tech | tail | 5.00% | n/a | n/a | -190 | -188 |
 | tech | tail_proxy | 5.00% | -186 | +44 | -161 | -201 |
@@ -624,7 +628,7 @@ Buying the hedge on credit, with the core kept whole, does not rescue the premiu
 | tech | ief | 5.00% | n/a | -55 | -103 | -159 |
 | tech | gold | 5.00% | n/a | +17 | -106 | -63 |
 | tech | trend | 5.00% | -81 | -30 | -74 | -91 |
-| tech | dbmf | 5.00% | n/a | n/a | -124 | -75 |
+| tech | dbmf | 5.00% | n/a | n/a | n/a | -75 |
 | tech | sixty_forty | 40.00% | -1047 | -180 | -892 | -1289 |
 
 </details>

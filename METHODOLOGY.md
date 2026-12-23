@@ -286,11 +286,11 @@ A leg is set either by moneyness, K = S_ref (1 - otm) for puts and S_ref (1 + ot
 
 ### 4.5 Ladders
 
-A spec can hold several legs with different tenors, holding periods and opening frequencies (`every_months`). The Universa-style preset buys one tranche a month and holds each for two rolls, so about two tranches are live; the collar holds a quarterly put and a monthly short call; the TAIL proxy splits each month's purchase into a 75% and a 25% leg with different exits.
+A spec can hold several legs with different tenors, holding periods and opening frequencies (`every_months`). The Universa-style preset buys one tranche a month and holds each for two rolls, so about two tranches are live; the collar holds a quarterly put and a monthly short call; the TAIL proxy splits each month's purchase into a 75% and a 25% leg with different exits. When an overlay's holding period is edited in the app, the leg is bought again as it closes, so its coverage stays the one entered; a premium sleeve keeps its monthly ladder.
 
 ### 4.6 Pricing from a real chain
 
-Given a canonical chain (section 2.9), every opening leg snaps to a listed contract (`chains.select_contract`): the nearest listed SPX expiration on or after the target third Friday, then for puts the largest listed strike at or below the target (for calls the smallest at or above). If nothing is listed, or the listing found would expire before the leg's scheduled close, the leg keeps the model's strike and expiry. Opens, marks and closes take the chain's quotes; a leg-day with no quote is priced by the model and counted in `fallback_quotes`. Settlement stays intrinsic. Only the `SPX` root is used. Where the vendor marks weeklies (historicaloptiondata's `W` flag, an ALLSPX or DataShop root), `SPXW` weeklies are ignored. ORATS and IvyDB files carry no root, so their weeklies, the PM-settled third-Friday `SPXW` included, are read as `SPX` and can be opened or quoted in place of the AM monthly.
+Given a canonical chain (section 2.9), every opening leg snaps to a listed contract (`chains.select_contract`): the nearest listed SPX expiration on or after the target third Friday, then for puts the largest listed strike at or below the target (for calls the smallest at or above). If nothing is listed, or the listing found would expire before the leg's scheduled close, the leg keeps the model's strike and expiry. Opens, marks and closes take the chain's quotes; a leg-day with no quote is priced by the model and counted in `fallback_quotes`, and the app shows on what share of the days the quotes priced every option held. Settlement stays intrinsic. Only the `SPX` root is used. Where the vendor marks weeklies (historicaloptiondata's `W` flag, an ALLSPX or DataShop root), `SPXW` weeklies are ignored. ORATS and IvyDB files carry no root, so their weeklies, the PM-settled third-Friday `SPXW` included, are read as `SPX` and can be opened or quoted in place of the AM monthly.
 
 ### 4.7 Other sleeves
 
@@ -507,7 +507,7 @@ The comparison weight `w_twin` is w_cap. When no weight meets the cap, or w_cap 
 
 ### 6.8 Robustness views
 
-Rolling windows (`rolling_excess`: trailing 5- or 10-year CAGR of w minus that of w = 0), decades (`subperiods`, each chained from the previous decade's last NAV), the roll-offset sweep (rolls 5, 10 and 15 business days later, where the legs are sold before expiry) and one-at-a-time pricing sweeps reduced to tornado bars (`tornado_rows`).
+Rolling windows (`rolling_excess`: trailing 5- or 10-year CAGR of w minus that of w = 0), decades (`subperiods`, each chained from the previous decade's last NAV; one with less than a year in the sample is left out), the roll-offset sweep (rolls 5, 10 and 15 business days later, where the legs are sold before expiry) and one-at-a-time pricing sweeps reduced to tornado bars (`tornado_rows`).
 
 ### 6.9 Diagnostics
 
@@ -630,7 +630,7 @@ The same option P&L can be quoted on three bases. Only the first is the objectiv
 
 ### 8.6 Other scores
 
-At w_scores (w*, or the smallest grid weight when w* = 0), in portfolio points: the mean crash-window payoff, split into fast and slow crashes; the calm-year bleed (mean yearly return difference in years the S&P 500 was above -15%); the average premium spent a year and the average option coverage; the attribution of the mean yearly difference to crash-bin and other years (the two add up to it); and the change in daily beta to the S&P 500 (d_beta), which shows when a gain comes from added equity exposure. For the put presets: the portfolio P&L over a one-month -20% S&P 500 fall with every VIX pillar ending at 40, 55 or 70 (`catalog.shock_pnl`, from the median market state of the panel's last year), and for premium presets a warning when the calm-year bleed passes 2.6% of NAV a year. These two are computed at 3.33% for the presets whose grid holds it (the Universa model and the put spread), else at w_scores.
+At w_scores (w*, or the smallest grid weight when w* = 0), in portfolio points: the mean crash-window payoff, split into fast and slow crashes; the calm-year bleed (mean yearly return difference in years the S&P 500 was above -15%); the average premium spent a year and the average option coverage; the attribution of the mean yearly difference to crash-bin and other years (the two add up to it); and the change in daily beta to the S&P 500 (d_beta), which shows when a gain comes from added equity exposure. For the put presets: the P&L of an S&P 500 portfolio holding the hedge (whatever portfolio is loaded, so table t03b repeats it on every core) over a one-month -20% fall with every VIX pillar ending at 40, 55 or 70 (`catalog.shock_pnl`, from the median market state of the panel's last year), and for premium presets a warning when the calm-year bleed passes 2.6% of NAV a year. These two are computed at 3.33% for the presets whose grid holds it (the Universa model and the put spread), else at w_scores.
 
 ## 9. Case-study summary
 
