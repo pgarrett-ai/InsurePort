@@ -27,8 +27,10 @@ common.market, prices_cached, pput3m, haven_px and validation_cached monkeypatch
 fixture panel and synthetic frames; no network.
 """
 
+import ast
 import base64
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -164,7 +166,7 @@ def _figures() -> dict[str, tuple[go.Figure, int]]:
         "frontier+cash": (charts.frontier_chart(TABLE, 0.30, cash_table=CASH, w_star=0.05), 6),
         "ce": (charts.ce_plane(rows), 1),
         "havens": (charts.haven_bars(havens), 2),
-        "breakeven": (charts.crash_breakeven_chart(gain, 0.07, 0.1), 4),
+        "breakeven": (charts.crash_breakeven_chart(gain, 0.07, 0.1, 1928), 4),
         "payoff": (charts.payoff_scatter(years * 2, years, "Gold"), 1),
         "fan": (charts.fan_chart(boot, 10), 5),
         "dice": (charts.dice_chart(w, scenarios.dice_growth(p, P), scenarios.dice_arith(p, P), 0.05), 3),
@@ -225,10 +227,10 @@ def test_chart_units_and_shapes():
     assert list(puts.text) == ["-172"] and list(other.text) == ["-33"]
     # only the line that crosses zero gets a breakeven: -300 .. 700 over 0 .. 20% crosses at 6%
     notes = [a.text for a in f["breakeven"][0].layout.annotations]
-    assert notes == ["breaks even at 6%", "actual share 7.0%"]
+    assert notes == ["breaks even at 6%", "since 1928: 7.0%"]
     steep = pd.DataFrame({"a": [-300.0, 2000.0], "b": [-200.0, -100.0]}, index=[0.0, 0.4])
     for now in (0.0, 0.4):  # the dots stay on the axis at either end of the slider
-        fig = charts.crash_breakeven_chart(steep, 0.07, now)
+        fig = charts.crash_breakeven_chart(steep, 0.07, now, 1928)
         lo, hi = fig.layout.yaxis.range
         assert all(lo < t.y[0] < hi for t in fig.data if t.mode == "markers")
     # max drawdown sits in its own panel under the CAGR panel, not on a second scale over it
@@ -246,8 +248,8 @@ def test_chart_units_and_shapes():
     assert len(charts.replication_chart(NAV, NAV, "2019-01-08", "PPUT").data) == 2  # launched 2015: no hatch
     fan = f["fan"][0].data[-1]
     never = charts.fan_chart(_boot().assign(p_beat=0.0), 10)
-    assert "is under 1% at every w" in never.layout.title.text  # not "peaks at 0% at w = 0"
-    assert "P(beat w = 0)" in fan.hovertemplate
+    assert "under 1% at every weight" in never.layout.title.text  # not "peaks at 0% at w = 0"
+    assert "beats no haven on" in fan.hovertemplate
     assert list(fan.customdata) == _boot().xs(10, level="horizon")["p_beat"].tolist()
     # the tornado's bars sit side by side (same-sign changes both show); xfmt sets the unit
     assert f["tornado"][0].layout.barmode == "group"
@@ -400,21 +402,22 @@ def test_overview_opens_without_market_data(monkeypatch):
         monkeypatch.setattr(common, name, down)
     at = AppTest.from_file(str(APP / "streamlit_app.py"), default_timeout=TIMEOUT).run()
     assert not at.exception and not at.error and "portfolio" not in at.session_state
-    assert at.title[0].value == "Does crash insurance make a portfolio grow faster?"
+    assert at.title[0].value == "10 of 11 put hedges cut growth"
     assert _charts(at) == 2
 
-    def sentence() -> str:
-        return next(m.value for m in at.markdown if " of years were crash years, " in m.value)
+    def cards() -> dict[str, str]:
+        return {m.label: m.value for m in at.metric}
 
     # the untouched slider is the actual share: the published +41 and -172 bp
-    assert "**+0.4 points a year**" in sentence() and "**-1.7 points a year**" in sentence()
+    ideal, puts = "Ideal insurance, 3%", "Universa-style puts, 3.33%"
+    assert cards()[ideal] == ":green[+41] bp" and cards()[puts] == ":red[-172] bp"
     at.slider(key="crash_share").set_value(40).run()
-    assert not at.exception and "**+0.2 points a year**" in sentence()
+    assert not at.exception and cards()[puts].startswith(":green[+")
 
 
-def test_overview_sentences_match_the_published_tables():
-    """The claims written out in overview.py, against the tables it reads: a regenerated case study that breaks one
-    fails here."""
+def test_overview_words_match_the_published_tables():
+    """The claims written out in overview.py (its verdict cards and their help), against the tables it reads: a
+    regenerated case study that breaks one fails here."""
     t = common.case_table("t03c_ce_plane").query("core == 'spx'").set_index("candidate")
     assert set(t.index) == set(CANDIDATES)
     others = [k for k in catalog.PUT_BASED if k != "dao_ch9"]
@@ -430,9 +433,9 @@ def test_overview_sentences_match_the_published_tables():
     assert "ex_best_crash_year fail" in f.at["dao_ch9", "robustness"] and decades["d_2020s_bp"] > 20 * decades["d_2000s_bp"]
     assert common.case_table("t06c_roll_offsets").query("core == 'spx'").set_index("candidate").at[
         "dao_ch9", "d_cagr_off5_bp"] < 0
-    checks = f.at["gold", "robustness"].split(", ")
+    assert {c for c in f.at["gold", "robustness"].split(", ") if c.endswith("fail")} == {
+        "rolling10 fail", "since2015 fail", "ex_best_crash_year fail"}
     assert f.at["gold", "verdict"] == "cost-effective (fragile)"
-    assert len(checks) == 5 and sum(c.endswith("fail") for c in checks) == 3
     assert f.at["trend", "verdict"] == "not cost-effective" and -30 < f.at["trend", "d_cagr_p50_bp"] < 0
     assert (t.loc[["pput_idx", "pput3m_idx", "cll_idx"], "d_cagr_bp"] < 0).all()  # Cboe's own
     v = common.case_table("t09_validation").set_index("target")
@@ -448,7 +451,7 @@ def test_live_pages_open_on_the_preloaded_sample(patched):
     at = _app("diagnostics")
     assert not at.exception and not at.warning
     assert at.session_state["portfolio"].weights == {"^SP500TR": 1.0}
-    assert any("S&P 500 TR 100%" in c.value for c in at.caption)  # the page says what it is showing
+    assert any("S&P 500 TR 100%" in m.value for m in at.markdown)  # the page says what it is showing
 
 
 def test_choices_survive_a_page_switch(patched):
@@ -575,7 +578,7 @@ def test_diagnostics_page_shows_its_metric_cards(patched):
     assert at.title[0].value == "Diagnostics"
     labels = {m.label for m in at.metric}
     assert {"CAGR", "Arithmetic mean", "Volatility tax", "Max drawdown", "Time under water", "Longest recovery",
-            "Beta", "Downside beta", "S&P 500 CAGR", "S&P 500 max drawdown", "HHI", "Effective N", "Top 5",
+            "Beta", "Downside beta", "HHI", "Effective N", "Top 5",
             "Hedge notional", "SPX contracts", "XSP contracts"} <= labels
     # the annual bars and both lines come from the full calendar years (2019 alone: 2018 starts on the first row)
     full = metrics.full_year_returns(metrics.nav_from_returns(_core()[1]))
@@ -623,11 +626,12 @@ def test_candidates_page_evaluates_into_a_ranked_table(patched):
     assert ev["prot_put"]["args"].cover == 0.5
     assert common.candidate_from_tuple(ev["prot_put"]["args"].params).spec.monetize_mult is None
     tables = [df.value for df in at.dataframe]
-    ranked = next(t for t in tables if "verdict" in t.columns and "d_cagr_bp" in t.columns)
+    first, ranked = tables[1], next(t for t in tables if "w_cap" in t.columns)  # after the shortlist's reasons
+    assert {"verdict", "weight held", "held_bp", "dd_change", "crash_change", "why"} <= set(first)
     assert set(ranked["candidate"]) == {CANDIDATES[k].name for k in ev}  # names, not keys
     assert any("critic_sleeve_sharpe" in t.columns for t in tables)  # the critic's scorecard
     # two years of fixture judge nothing; the T-bill comparisons come with the weight they are read at
-    assert "Too little history to test these havens" in [h.value for h in at.subheader] and "w_cap" in ranked
+    assert "0 pass, 0 fragile, 0 fail, 3 too short" in [h.value for h in at.subheader]
     # the three denominators (option sleeves): the premium one for the premium-mode sleeve, n/a for an overlay
     den = next(t for t in tables if "net return on premium" in t.columns).set_index("candidate")
     a = ev["universa_model"]["args"]
@@ -637,9 +641,10 @@ def test_candidates_page_evaluates_into_a_ranked_table(patched):
     assert np.isnan(den.at[CANDIDATES["prot_put"].name, "net return on premium"])
     assert any("universa_reported" in t.columns for t in tables)  # the self-reported known-answer table
     assert _charts(at) >= 5  # the bars, the cost-effectiveness plane and one payoff scatter per candidate
-    # a rejected haven is drawn at the weight it was tested at, not stacked on the origin at w* = 0
+    # a rejected haven is shown at the weight it was tested at, not at 0 change (w* = 0)
+    assert (first["held_bp"] != 0).all() and (first["weight held"] > 0).all()
     rej = [k for k, e in ev.items() if e["row"]["w_star"] == 0]
-    plane = next(c for c in map(_spec, at.get("plotly_chart")) if "plane" in c["layout"]["title"]["text"])["data"][0]
+    plane = next(d for c in at.get("plotly_chart") for d in _spec(c)["data"] if d["name"] == "candidates")
     at_y = dict(zip([c[0] for c in plane["customdata"]], _y(plane)))
     assert rej and all(at_y[CANDIDATES[k].name] == pytest.approx(catalog.ce_point(ev[k]["row"])["d_cagr_bp"]) != 0
                        for k in rej)
@@ -674,7 +679,7 @@ def test_candidates_chain_picker_lists_csv_and_zip_files(patched, monkeypatch, t
     at = _seeded("candidates").run()
     assert not at.exception
     assert at.selectbox(key="chain").options == [
-        "model-priced (VIX / SKEW surface)", "real end-of-day chain: a.csv", "real end-of-day chain: b.ZIP"]
+        "modelled", "real quotes: a.csv", "real quotes: b.ZIP"]
 
 
 def test_a_real_chain_run_says_how_much_of_it_the_model_priced(patched, monkeypatch, tmp_path):
@@ -689,11 +694,11 @@ def test_a_real_chain_run_says_how_much_of_it_the_model_priced(patched, monkeypa
     at.selectbox(key="chain").set_value("one_day.csv").run()
     at.button(key="evaluate").click().run()
     assert not at.exception
-    said = [c.value for c in at.caption if c.value.startswith("Provenance: Real quotes from one_day.csv")]
+    said = [c.value for c in at.caption if c.value.startswith("Real quotes from one_day.csv")]
     a = at.session_state["evaluated"]["prot_put"]["args"]
     sleeve, _ = common.sleeve_cached(at.session_state["core_r"], a.params, a.pricing, a.chain_path, a.cover)
     share = (sleeve.attrs["fallback_quotes"][sleeve.attrs["coverage"] > 0] == 0).mean()  # not the days before a roll
-    assert share < 0.1 and len(said) == 1 and f"{CANDIDATES['prot_put'].name} {share:.1%}." in said[0]
+    assert share < 0.1 and len(said) == 1 and said[0].endswith(f"{CANDIDATES['prot_put'].name} {share:.1%}")
     assert "Gold" not in said[0] and not any("not traded quotes" in c.value for c in at.caption)
 
 
@@ -724,17 +729,17 @@ def test_stress_lab_tabs_render(patched):
     assert not at.exception
     assert at.title[0].value == "Stress lab"
     assert at.selectbox(key="stress_candidate").value == "universa_model"
-    assert [t.label for t in at.tabs] == ["Frontier", "Bootstrap", "Dice", "Robustness", "Sensitivity"]
+    assert [t.label for t in at.tabs] == ["Frontier", "Bootstrap", "Crash odds", "Robustness", "Sensitivity"]
     frontier, boot, dice, robust, sens = at.tabs
-    assert _charts(frontier) == 1 and len(frontier.metric) >= 4  # the AQR twins as metric cards
+    assert _charts(frontier) == 1 and len(frontier.metric) >= 4  # the T-bill comparisons as metric cards
     assert _charts(boot) == 0 and any("2 rebalance periods" in c.value for c in boot.caption)  # two years: no fans
-    assert len(boot.dataframe) == 1 and any("one full calendar year, 2019" in m.value for m in boot.markdown)
+    assert len(boot.dataframe) == 1 and any("one full calendar year, 2019" in c.value for c in boot.caption)
     bt = boot.dataframe[0].value
-    assert bt.index.tolist() == ["joint", "reshuffle", "no_crash"] and np.isfinite(bt["cagr_p50"]).all()
+    assert bt.index.tolist() == ["as it happened", "years reshuffled", "no crash years"] and np.isfinite(bt["cagr_p50"]).all()
     assert _charts(dice) == 3  # the regime frequencies, the dice and the crash-frequency sweep
     assert _charts(robust) == 0 and len(robust.dataframe) == 2  # decades, roll offsets; two years fill no window
     assert [y in c.value for y, c in zip(("takes 1,260", "takes 2,520"), robust.caption)] == [True, True]
-    assert any("not your portfolio" in c.value for c in dice.caption)  # book mode says whose returns it uses
+    assert any("not your portfolio" in c.value for c in dice.caption)  # the example says whose returns it uses
     # the page's run, from the cache: the preset at the default settings, coverage = the core's downside beta
     core = at.session_state["core_r"]
     beta = metrics.downside_beta(core.iloc[1:], MKT["spxtr"].pct_change())
@@ -749,16 +754,16 @@ def test_stress_lab_tabs_render(patched):
     at.button(key="run_sensitivity").click().run()
     assert not at.exception
     assert _charts(at.tabs[4]) == 1  # the tornado of dCAGR; w* is 0 throughout, so a line says so
-    assert any("No chart for w*" in c.value for c in at.tabs[4].caption)
+    assert any("No chart for the best weight" in c.value for c in at.tabs[4].caption)
     res = at.session_state["sensitivity"][("universa_model", args, common.fingerprint(core))]
     assert len(res) == 16  # m, h, nu and offset, four settings each
-    assert res.set_index("setting").at["offset 0", f"dCAGR at w = {w_s:.2%} (bp/yr)"] == pytest.approx(base)
+    assert res.set_index("setting").at["rolled 0 days later", f"change in CAGR at {w_s:.2%} (bp a year)"] == pytest.approx(base)
     # estimated mode reads the dice table off this backtest: only 2019 is a full year (> 15%), the other regimes
     # are left for the user to fill, so the page warns and draws only the regime frequencies
     at.radio(key="dice_mode").set_value("estimated").run()
     assert not at.exception
     dice = at.tabs[2]
-    assert any("fill it in" in w.value for w in dice.warning) and _charts(dice) == 1
+    assert any("Fill it in" in w.value for w in dice.warning) and _charts(dice) == 1
     tbl = dice.dataframe[0].value
     returns = tbl[["core", "haven"]].to_numpy(float)
     assert np.isfinite(returns[-1]).all() and np.isnan(returns[:-1]).all()
@@ -783,16 +788,16 @@ def test_estimated_dice_say_when_the_haven_column_holds_the_core(patched):
         assert not at.exception
         core, haven = at.tabs[2].dataframe[0].value[["core", "haven"]].to_numpy(float)[-1]
         assert (haven > 0.5 * core) == said  # 2019: T-bills alone, or on top of the core they were borrowed for
-        assert any("the haven column is the core plus" in c.value for c in at.tabs[2].caption) == said
+        assert any("Haven column: portfolio plus haven" in c.value for c in at.tabs[2].caption) == said
 
 
 def test_the_crash_frequency_chart_shows_a_haven_the_dice_reject(patched):
     at = _seeded("stress_lab")
-    for haven in ("alpha", "store_of_value"):  # Kelly w* = 0: the chart still needs the haven's line, not only w = 0
+    for haven in ("alpha", "store_of_value"):  # best weight 0: the chart still needs the haven's line, not only w = 0
         at.session_state["dice_haven"] = haven
         at.run()
         assert not at.exception
-        assert next(m.value for m in at.tabs[2].metric if m.label == "Kelly w*") == "0.00%"
+        assert next(m.value for m in at.tabs[2].metric if m.label == "Best weight") == "0.00%"
         names = [t["name"] for t in json.loads(at.tabs[2].get("plotly_chart")[-1].proto.spec)["data"]]
         assert names == ["w = 0.00%", "w = 2.50%", "w = 5.00%"]
 
@@ -820,14 +825,14 @@ def test_events_rebalancing_is_for_havens_with_options(patched):
     at.run()
     at.multiselect(key="picks").set_value(["tbills", "universa_model"]).run()
     at.button(key="evaluate").click().run()
-    assert not at.exception and any("this haven holds no options" in c.value for c in at.caption)
+    assert not at.exception and any("its own: no roll days" in c.value for c in at.caption)
     ev = at.session_state["evaluated"]
     assert [common.candidate_from_tuple(ev[k]["args"].params).rebalance for k in ("tbills", "universa_model")] == [
         "annual", "events"]
     at = _seeded("candidates").run()
     at.multiselect(key="picks").set_value(["tbills", "universa_model"]).run()
-    assert "events" not in at.selectbox(key="tbills:rebalance").options
-    assert "events" in at.selectbox(key="universa_model:rebalance").options
+    assert common.RULES["events"] not in at.selectbox(key="tbills:rebalance").options
+    assert common.RULES["events"] in at.selectbox(key="universa_model:rebalance").options
 
 
 def test_a_missing_series_is_named_and_its_results_expire(patched, monkeypatch):
@@ -842,19 +847,32 @@ def test_a_missing_series_is_named_and_its_results_expire(patched, monkeypatch):
     assert at.session_state["evaluated"] and not at.info
     monkeypatch.setattr(common, "market", lambda: MKT)  # it arrives: the old results ask for a new run
     at.run()
-    assert not at.exception and any("the market data changed" in i.value for i in at.info)
+    assert not at.exception and any("data changed" in i.value for i in at.info)
     assert at.session_state["picks"] == ["tbills"]  # the same portfolio: the user's own choice stays
 
 
-def test_a_fragile_pass_is_named_under_the_headline(patched, monkeypatch):
+def test_a_verdict_comes_with_its_reason(patched, monkeypatch):
     real = catalog.evaluate
-    monkeypatch.setattr(catalog, "evaluate", lambda c, *a, **k: real(c, *a, **k) | {
-        "verdict": "cost-effective (fragile)" if c.key == "gold" else "not cost-effective"})
+    monkeypatch.setattr(catalog, "evaluate", lambda c, *a, **k: real(c, *a, **k) | (
+        {"verdict": "cost-effective (fragile)", "robustness": "rolling10 n/a, since2015 fail, mid_fills pass"}
+        if c.key == "gold" else {"verdict": "not cost-effective"}))
     at = _seeded("candidates").run()
     at.multiselect(key="picks").set_value(["gold", "tbills"]).run()
     at.button(key="evaluate").click().run()
-    assert not at.exception and "1 of 2 havens passes the test" in [h.value for h in at.subheader]
-    assert any(c.value.startswith(f"Fragile: {CANDIDATES['gold'].name} failed") for c in at.caption)
+    assert not at.exception and "0 pass, 1 fragile, 1 fail" in [h.value for h in at.subheader]
+    why = next(t.value for t in at.dataframe if "crash_change" in t.value.columns).set_index("candidate")["why"]
+    assert why[CANDIDATES["gold"].name] == "1 of 2 checks failed"
+    row = {"verdict": "cost-effective (fragile)", "w_star": 0.1,
+           "robustness": "rolling10 n/a, since2015 fail, mid_fills pass"}
+    assert common.reason(row) == "1 of 2 checks failed"
+    assert common.reason(row | {"verdict": "not cost-effective"}) == "median path loses"
+    assert common.reason(row | {"verdict": "not cost-effective", "w_star": 0.0}) == "every size loses"
+    coarse = {"verdict": "not cost-effective", "w_star": 0.0,
+              "notes": f"x; {catalog.COARSE}: 0.05% raises growth by 1.0 bp a year"}
+    assert common.reason(row | coarse) == "only a smaller size gains"
+    short = {"verdict": "insufficient history", "robustness": "not run", "w_star": 0.0}
+    assert common.reason(short | {"years": 7.4}) == "under 10 years"
+    assert common.reason(short | {"years": 12}) == "no crash in sample"
 
 
 def test_a_pass_at_100_percent_is_called_another_portfolio(patched):
@@ -909,8 +927,8 @@ def test_a_sample_without_a_full_calendar_year_says_so(patched):
     lab = _seeded("stress_lab")
     lab.session_state["settings"] = dates
     lab.run()
-    assert not lab.exception and not lab.tabs[1].dataframe  # no empty book-bootstrap table
-    assert any("no full calendar year" in m.value for m in lab.tabs[1].markdown)
+    assert not lab.exception and not lab.tabs[1].dataframe  # no empty table
+    assert any("no full calendar year" in c.value for c in lab.tabs[1].caption)
 
 
 def test_stress_lab_draws_fans_from_enough_periods(patched):
@@ -918,7 +936,7 @@ def test_stress_lab_draws_fans_from_enough_periods(patched):
     at.session_state["settings"] = dict(common.DEFAULTS, rebalance="monthly")
     at.run()
     assert not at.exception and _charts(at.tabs[1]) == 3  # 5 / 10 / 20 years
-    assert not any("No block bootstrap" in c.value for c in at.tabs[1].caption)
+    assert not any("No fan charts" in c.value for c in at.tabs[1].caption)
 
 
 @pytest.mark.parametrize(("core", "haven", "side"), [
@@ -933,7 +951,7 @@ def test_breakeven_card_says_which_side_helps(patched, core, haven, side):
     at.run()
     card = {m.label: m for m in at.tabs[2].metric}
     pi, p = scenarios.breakeven_crash_freq(mine["p"], mine["core"], mine["haven"]), mine["p"].to_numpy()
-    assert 0 < pi < 1 and f"helps {side} it" in card["Breakeven crash frequency"].delta
+    assert 0 < pi < 1 and f"helps {side} it" in card["Break-even crash rate"].delta
     for share in (pi - 0.01, pi + 0.01):  # the card's side is the side where a sliver of the haven raises growth
         q = np.r_[share, p[1:] / p[1:].sum() * (1 - share)]
         assert scenarios.cost_effective(q, mine["core"], mine["haven"]) == ((share > pi) == (side == "above"))
@@ -962,29 +980,25 @@ def _coverage(at: AppTest) -> pd.DataFrame:
     return next(df.value for df in at.dataframe if "first date in the panel" in df.value.columns)
 
 
-def test_methodology_renders_the_validation_table(patched, monkeypatch, tmp_path):
-    monkeypatch.setattr(common, "ROOT", tmp_path)  # no METHODOLOGY.md: the placeholder
+def test_methodology_renders_the_validation_table(patched, monkeypatch):
     at = _page("methodology").run()
     assert not at.exception
     assert at.title[0].value == "Methodology"
-    assert any("METHODOLOGY.md" in i.value for i in at.info)
     tables = [df.value for df in at.dataframe]
     v = next(t for t in tables if "result" in t.columns)
     assert v["result"].tolist() == ["FAIL", "PASS", "FAIL"]
     assert (_coverage(at)["before it"] == "").all()  # the fixture's term structure is native throughout
     assert _charts(at) == 3  # PPUT, PPUT3M and CLL replication
-    # a METHODOLOGY.md at the root is rendered; a back-filled series is flagged in the coverage table
-    (tmp_path / "METHODOLOGY.md").write_text("# How InsurePort works", encoding="utf-8")
+    # a back-filled series is flagged in the coverage table
     raw = RAW.assign(vix1y=RAW["vix1y"].where(np.arange(len(RAW)) >= 200))  # VIX1Y from row 200 (300 overlap rows)
     mkt = pricing.fill_term_structure(raw)
     mkt.attrs["first_dates"] = {c: raw[c].first_valid_index() for c in raw}
     monkeypatch.setattr(common, "market", lambda: mkt)
     at = _page("methodology").run()
     assert not at.exception and not at.info
-    assert any("How InsurePort works" in m.value for m in at.markdown)
     cov = _coverage(at)
     assert cov.at["vix1y", "first date in the panel"] == RAW.index[200]
-    assert cov.at["vix1y", "before it"].startswith("regression-filled") and cov.at["vix9d", "before it"] == ""
+    assert cov.at["vix1y", "before it"].startswith("filled from") and cov.at["vix9d", "before it"] == ""
 
 
 def test_methodology_warns_when_validation_cannot_run(patched, monkeypatch):
@@ -1006,7 +1020,7 @@ def test_entry_point_sidebar_holds_the_settings(patched):
     s = at.session_state["settings"]
     assert (s["dd_cap"], s["funding"], s["h"], s["m"], s["rebalance"]) == (
         0.30, "carve_out", catalog.H_DEFAULT, pricing.SKEW_MULT, "preset")
-    assert any("validation **FAIL**" in m.value for m in at.sidebar.markdown)
+    assert any("**FAIL**" in m.value for m in at.sidebar.markdown)
     # relever needs the leverage toggle: off, the radio is disabled and a relever choice left on it is ignored
     assert at.radio(key="set_funding").disabled
     at.toggle(key="set_leverage").set_value(True).run()
@@ -1024,7 +1038,7 @@ def test_entry_point_banner_passes_on_the_sidebar_assumptions(patched, monkeypat
                         lambda m, nu, h: seen.append((m, nu, h)) or VALIDATION.assign(passed=True))
     at = _app("portfolio")
     assert not at.exception
-    assert any("validation **PASS**" in m.value for m in at.sidebar.markdown)
+    assert any("**PASS**" in m.value for m in at.sidebar.markdown)
     assert seen == [(pricing.SKEW_MULT, 1.0, 0.0)]  # the sidebar's m and nu; h 0, Cboe's own fill convention
 
 
@@ -1040,5 +1054,48 @@ def test_entry_point_stops_with_an_error_when_the_market_panel_cannot_load(patch
     assert any("Market data unavailable" in e.value and "'spx'" in e.value for e in at.error)
     assert not at.title  # no page ran
     at.switch_page("views/methodology.py").run()  # the written method needs no data
-    assert not at.exception and at.error and at.title[0].value == "Methodology"
+    assert not at.exception and at.error and at.title[0].value == "Methodology" and at.table
     assert [h.value for h in at.header][-1] == "Disclosures"
+
+
+MAX_WORDS = 12  # a line of text on a page: read at a glance, or it belongs in a hover, a tab's table or an expander
+
+
+def _long_lines(at: AppTest) -> list[str]:
+    """The page's text over MAX_WORDS, less what sits in an expander (opened on purpose)."""
+    tucked = {id(e) for x in at.expander for kind in (x.markdown, x.caption) for e in kind}
+    text = [e.value for kind in (at.title, at.header, at.subheader, at.markdown, at.caption) for e in kind
+            if id(e) not in tucked]
+    text += [str(x) for t in at.table for x in t.value.to_numpy().ravel()]
+    return [t for t in text if len(re.sub(r"\(http\S+\)|:\w+\[|[\]*#]", " ", t).split()) > MAX_WORDS]
+
+
+def test_every_line_on_a_page_is_read_at_a_glance(patched):
+    """Traders and portfolio managers read this: verdicts, numbers and short flags, no paragraphs."""
+    at = AppTest.from_file(str(APP / "streamlit_app.py"), default_timeout=TIMEOUT).run()
+    assert not at.exception and _long_lines(at) == []
+    for name in ("portfolio", "diagnostics", "stress_lab"):
+        at = _seeded(name).run()
+        assert not at.exception and _long_lines(at) == [], name
+    at = _seeded("candidates").run()
+    at.multiselect(key="picks").set_value(["universa_model", "gold", "cll_idx"]).run()
+    at.button(key="evaluate").click().run()
+    assert not at.exception and at.session_state["evaluated"] and _long_lines(at) == []
+    at = _page("methodology").run()  # its disclosures are one list, a line each
+    long = _long_lines(at)
+    assert not at.exception and len(long) == 1 and all(len(line.split()) <= 20 for line in long[0].strip().splitlines())
+
+
+def test_the_app_never_cites_a_book_or_an_author():
+    """What a user can read: every string in the pages, the shared module and the charts, less docstrings, and every
+    haven's name and note. Sources belong in METHODOLOGY.md."""
+    cited = re.compile(r"\b(Spitznagel|Dao|AQR|Taleb|chapter|ch\. ?\d|addendum|textbook|the book|book's|cartoon|critic view|twins?)\b",
+                       re.IGNORECASE)
+    shown = [f"{c.name}: {c.note}" for c in CANDIDATES.values()]
+    for path in (*APP.rglob("*.py"), Path(charts.__file__)):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        doc = {id(n.body[0].value) for n in ast.walk(tree)
+               if isinstance(n, ast.Module | ast.FunctionDef) and n.body and isinstance(n.body[0], ast.Expr)}
+        shown += [n.value for n in ast.walk(tree)
+                  if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in doc]
+    assert len(shown) > 500 and [t for t in shown if cited.search(t)] == ["insurance cartoon"]  # a case-study table's key

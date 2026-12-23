@@ -1,0 +1,41 @@
+/* What .streamlit/config.toml's theme cannot reach. Amber names things, white is a value, green and red are only a
+   change's sign; the dark red bar holds the pages. Selectors are Streamlit's data-testid hooks and st-key-* classes. */
+
+/* the pages' bar */
+[data-testid="stHeader"] { background: #8a1a14; }
+[data-testid="stHeader"] a, [data-testid="stHeader"] button, [data-testid="stHeader"] svg { color: #fff; }
+[data-testid="stTopNavLink"][aria-current="page"] { background: #000; }
+[data-testid="stTopNavLink"][aria-current="page"] * { color: #ffa028; }
+
+/* names in amber, prose at a readable width */
+[data-testid="stWidgetLabel"] p, [data-testid="stMetricLabel"] p { color: #ffa028; }
+[data-testid="stMain"] [data-testid="stMarkdownContainer"] :is(p, li) { max-width: 84ch; }
+[data-testid="stMain"] h3, [data-testid="stMain"] h4 { border-top: 1px solid #3a4552; padding-top: 0.6rem; }
+[data-testid="stTable"] td [data-testid="stMarkdownContainer"] { max-width: none; }  /* Streamlit's is 350px */
+/* the tabs have a rule of their own */
+[data-testid="stTabPanel"] > * > :first-child h4 { border-top: 0; }
+[data-testid="stCaptionContainer"] { opacity: 0.8; }
+[data-testid="stPageLink"] a p { color: #7ab8ff; text-decoration: underline; text-underline-offset: 0.2em; }
+[data-testid="stMultiSelect"] [data-tag] { background: #000; border: 1px solid #ffa028; }
+[data-testid="stMainBlockContainer"] { padding-top: 4.2rem; padding-bottom: 4rem; }
+
+/* the quote line: what is loaded and how it has done */
+.st-key-quote_line { border-bottom: 1px solid #ffa028; padding-bottom: 0.5rem; gap: 0.3rem 1.4rem; }
+
+/* a verdict's tag */
+[data-testid="stMetricDelta"], [data-testid="stMetricDelta"] * { border-radius: 0; }
+
+/* info buttons: an i, with room for a sentence or two */
+[data-testid="stTooltipIcon"] svg { display: none; }
+[data-testid="stTooltipIcon"] button::before {
+  content: "i"; display: grid; place-items: center; width: 1.15rem; height: 1.15rem;
+  border: 1px solid #ffa028; color: #ffa028; font-size: 0.8rem; font-weight: 700; line-height: 1;
+}
+[data-testid="stTooltipIcon"] button:is(:hover, :focus-visible)::before { background: #ffa028; color: #000; }
+[data-testid="stTooltipContent"] { max-width: min(30rem, 88vw); border: 1px solid #ffa028; }
+
+/* black on amber: white would be 2:1 */
+[data-testid="stBaseButton-primary"]:not(:disabled), [data-testid="stBaseButton-primary"]:not(:disabled) * {
+  color: #000; font-weight: 600;
+}
+:is(a, button, input, [role="slider"], [role="tab"], summary):focus-visible { outline: 2px solid #ffa028; outline-offset: 2px; }

@@ -132,7 +132,7 @@ def _check(spec: OptionSpec) -> None:
     if spec.mode == "overlay" and not spec.coverage > 0:
         raise ValueError(f"coverage must be > 0, got {spec.coverage}")
     if spec.monetize_mult is not None and not spec.monetize_mult > 1:
-        raise ValueError(f"monetize_mult must be > 1, got {spec.monetize_mult}")
+        raise ValueError(f"take profit (monetize_mult) must be 0 or above 1, got {spec.monetize_mult:g}")
     if not spec.legs or spec.roll_every_months < 1:
         raise ValueError("need at least one leg and roll_every_months >= 1")
     if spec.settle not in ("close", "open"):

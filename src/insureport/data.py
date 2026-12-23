@@ -210,7 +210,7 @@ def load_market(start: str = "1990-01-01", end: str | None = None) -> pd.DataFra
         n = int(df[c].isna().sum())
         if n == len(df):
             if c in REQUIRED:
-                raise RuntimeError(f"load_market: required series {c!r} has no data from {start}")
+                raise RuntimeError(f"required series {c!r} has no data from {start}")
             warnings.append(f"{c}: no data")
         elif n:
             warnings.append(f"{c}: {n} of {len(df)} rows missing (data from {df[c].first_valid_index():%Y-%m-%d})")

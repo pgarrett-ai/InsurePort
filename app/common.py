@@ -1,6 +1,9 @@
-"""Shared plumbing for the Streamlit pages: cached loaders and engine wrappers, the settings sidebar, the
-portfolio guard, the upload check and provenance captions. No engine math here: every number comes from
-insureport.
+"""Shared plumbing for the Streamlit pages: cached loaders and engine wrappers, the settings sidebar, the quote
+line and portfolio guard, charts under their own title lines, the upload check. No engine math here: every number
+comes from insureport.
+
+The reader decides in seconds. A page shows verdicts, numbers and flags of a few words; how a figure is worked out and
+what limits it goes in an info button (help=), a tab or an expander. tests/test_app.py counts the words.
 
 Cached wrappers take hashable arguments: primitives and tuples (an edited Candidate or a Policy travels
 as dataclasses.astuple and is rebuilt inside), plus the core / sleeve return Series and rebalance dates,
@@ -12,6 +15,7 @@ travel as an EvalArgs (eval_args), stored with its Evaluate result. The pages ca
 import dataclasses
 import io
 import logging
+import re
 import time
 from collections.abc import Callable
 from datetime import date
@@ -20,17 +24,19 @@ from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 from streamlit.runtime.uploaded_file_manager import UploadedFile
 
-from insureport import catalog, chains, data, pricing, replicate, scenarios
+from insureport import catalog, chains, charts, data, metrics, pricing, replicate, scenarios
 from insureport.backtest import Policy
 from insureport.catalog import CANDIDATES, Candidate
 from insureport.portfolio import Portfolio, core_returns, parse_holdings, to_portfolio
 from insureport.sleeves import Leg, OptionSpec
 
 log = logging.getLogger(__name__)
+charts.use_terminal_colours()  # before a page reads charts.STATUS
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLES = ROOT / "samples"
@@ -39,25 +45,30 @@ SAMPLE_NAMES = {"sp500.csv": "S&P 500 index (total return)", "voo_bnd_60_40.csv"
                 "tech_concentrated.csv": "Concentrated tech: AAPL, MSFT, NVDA, AMZN, GOOGL"}
 KEEP = {"persist_state": "session"}  # for every keyed widget: Streamlit otherwise drops its value on a page switch
 BELOW_ALL = {  # by funding: what a haven's year below -100% means
-    "carve_out": "A year below -100% means that the portfolio refilled the sleeve within the year and lost that money "
-                 "too: the figure is what the sleeve did to the portfolio's year, divided by its weight.",
-    "relever": "A year below -100% is more than the sleeve's own loss: under relever funding the figure also holds the "
-               "core exposure that the financing keeps, less its cost, and any refill of the sleeve within the year."}
+    "carve_out": "The portfolio refilled the haven within the year and lost that money too. The figure is the "
+                 "portfolio's year less what the other holdings earned, divided by the haven's weight.",
+    "relever": "More than the haven's own loss. Bought with a loan, the figure also holds the portfolio that the loan "
+               "keeps, less its cost, and any refill of the haven within the year."}
 MIN_DAYS = 250  # a year: growth "a year" from less is an extrapolation, not a measurement
 MAX_UPLOAD = 1_000_000  # bytes: the holdings CSV is a trust boundary
 # build_sleeve's px: the catalog's ETF sources and the 60/40 reference's AGG
 HAVEN_ETFS = tuple(sorted({c.source for c in CANDIDATES.values() if c.kind == "etf" or c.key == "sixty_forty"}))
-FUNDING = ("carve_out", "relever")
+FUNDING = {"carve_out": "selling holdings", "relever": "borrowing"}  # engine name: the page's
+# the engine's verdicts in the pages' words, and their colours in markdown
+VERDICT = {"cost-effective (robust)": "Pass", "cost-effective (fragile)": "Fragile", "not cost-effective": "Fail",
+           "insufficient history": "Too short"}
+VERDICT_COLOUR = {"Pass": "green", "Fragile": "orange", "Fail": "red", "Too short": "gray"}
+VERDICT_HELP = ("Pass: growth rises over the sample and in the median resampled 25 years. Fragile: it does, but at least one "
+                "robustness check fails. Fail: it does not rise in one or both. "
+                "Too short: under 10 years of history, or no crash in them.")
+RULES = {"preset": "each haven's own", "events": "option roll days"}  # rebalance rules the page renames
 # DEVIATION from the brief's h 0.05: catalog.H_DEFAULT (0.04, the addendum's 8%-of-mid deep-OTM spread), so the app
 # matches catalog.evaluate's default
 DEFAULTS = {"start": date(1990, 1, 1), "end": None, "dd_cap": 0.30, "rebalance": "preset", "band": None,
             "tc": Policy().tc_core, "funding": "carve_out", "leverage": False, "m": pricing.SKEW_MULT, "nu": 1.0,
             "h": catalog.H_DEFAULT, "offset": 0}
-PROVENANCE = {
-    "self-reported": f"Spitznagel / Universa figures are {catalog.UNIVERSA_LABEL}: shown for comparison, never fitted.",
-    "model-priced": "Model-priced options (Black-Scholes-Merton on a VIX / SKEW surface), not traded quotes: see the "
-                    "Methodology page for the validation against Cboe PPUT, PPUT3M and CLL.",
-}
+MODELLED = ("Black-Scholes-Merton prices on a surface built from the VIX and SKEW indices. The Methodology page checks "
+            "them against three Cboe indices. Nothing checks puts far out of the money.")
 
 
 RETRY_S = 30
@@ -208,12 +219,13 @@ def evaluate_cached(
     """catalog.evaluate of the candidate on its sleeve_cached sleeve (row keys as evaluate's, _table, _nav and
     _cash included); the arguments after core_r are an EvalArgs'."""
     sleeve, cal = sleeve_cached(core_r, params_tuple, pricing_args, chain_path, beta_down)
+    if len(core_r.index.intersection(sleeve.dropna().index)) < 2:
+        raise ValueError("no prices between these dates")
     row = catalog.evaluate(candidate_from_tuple(params_tuple), core_r, sleeve, cal, market(), dd_cap=dd_cap,
                            policy=Policy(*policy_args), funding=funding, px=haven_px(), beta_down=beta_down,
                            pricing_kw=_pricing_kw(pricing_args), chain=chain_cached(chain_path))
     if len(row["_nav"]) < MIN_DAYS:
-        raise ValueError(f"it shares {len(row['_nav'])} trading days with the portfolio; a year is the least that says "
-                         "anything about yearly growth")
+        raise ValueError(f"it shares {len(row['_nav'])} trading days with the portfolio, {MIN_DAYS} needed")
     return row
 
 
@@ -257,49 +269,55 @@ def settings_sidebar(optional: bool = False) -> dict | None:
     first, last = mkt.index[0].date(), mkt.index[-1].date()
     sb = st.sidebar
     if gone := missing():
-        sb.warning(f"Not downloaded: {', '.join(gone).upper()}. Results that use them, option prices included, can be off "
-                   "until they arrive. The app asks for them again when you click something after 30 seconds.")
+        sb.warning(f"Not downloaded: {', '.join(gone).upper()}. Option prices can be off. Click anything after "
+                   f"{RETRY_S} seconds to retry.")
     sb.header("Settings")
     start = sb.date_input("Start", value=max(DEFAULTS["start"], first), min_value=first, max_value=last,
                           key="set_start", **KEEP)
     end = sb.date_input("End", value=last, min_value=first, max_value=last, key="set_end", **KEEP)
     dd_cap = sb.slider("Drawdown cap (%)", 5, 60, int(DEFAULTS["dd_cap"] * 100), key="set_dd_cap", **KEEP,
-                       help="Sizes w_cap and the AQR deleverage twins; w* is the uncapped CAGR maximum.") / 100
+                       help="The deepest drawdown you accept. It limits the \"best within cap\" weight and the "
+                            "comparisons with T-bills, not the best weight itself.") / 100
     rebalance = sb.selectbox("Rebalance", ("preset", *catalog.REBALANCE), key="set_rebalance", **KEEP,
-                             help="'preset' keeps each candidate's own calendar; anything else overrides them, but "
-                                  "'events' (option roll days) only those that hold options.")
-    band = sb.number_input("Rebalance band (relative; 0 = calendar only)", 0.0, 1.0, float(DEFAULTS["band"] or 0.0),
-                           0.05, key="set_band", **KEEP)
-    tc = sb.number_input("Transaction cost (bp per trade)", 0.0, 100.0, DEFAULTS["tc"] * 1e4, 0.5,
-                         key="set_tc", **KEEP) / 1e4
+                             format_func=lambda r: RULES.get(r, r),
+                             help="How often the portfolio returns to its weights. Option roll days apply only to "
+                                  "havens whose options the app rolls itself.")
+    band = sb.number_input("Rebalance band", 0.0, 1.0, float(DEFAULTS["band"] or 0.0), 0.05, key="set_band", **KEEP,
+                           help="Also rebalance when the haven's weight drifts by this share of itself: at 0.25, a 4% "
+                                "weight is reset below 3% or above 5%. 0 = calendar only.")
+    tc = sb.number_input("Trading cost (bp)", 0.0, 100.0, DEFAULTS["tc"] * 1e4, 0.5, key="set_tc", **KEEP,
+                         help="Paid on every trade, in basis points of its value. 100 bp = 1%.") / 1e4
     leverage = sb.toggle("Allow leverage", value=DEFAULTS["leverage"], key="set_leverage", **KEEP,
-                         help="Unlocks relever funding (the core back to 100% at each rebalance, the sleeve bought on "
-                              "credit at rf + 50 bp) and the 'hold more equity' lines (1.25x, 1.5x) on Diagnostics.")
-    funding = sb.radio("Funding", FUNDING, FUNDING.index(DEFAULTS["funding"]), key="set_funding", **KEEP,
-                       disabled=not leverage, horizontal=True,
-                       help="carve_out: (1 - w) core + w sleeve; relever: 100% core + w sleeve, bought on credit.")
-    with sb.expander("Pricing assumptions"):
-        m = st.number_input("SKEW multiplier m", 0.0, 3.0, float(DEFAULTS["m"]), 0.05, key="set_m", **KEEP,
+                         help="Lets you borrow to pay for a haven, at the T-bill rate plus 0.5%, and adds 1.25x and "
+                              "1.5x levered lines to the growth chart on Diagnostics.")
+    funding = sb.radio("Pay for a haven by", list(FUNDING), key="set_funding", **KEEP, disabled=not leverage,
+                       format_func=FUNDING.get,
+                       help="Selling holdings: a haven at weight w replaces w of the portfolio. Borrowing: the "
+                            "portfolio stays whole and a loan of w buys the haven.")
+    with sb.expander("Option pricing"):
+        m = st.number_input("Skew multiplier (m)", 0.0, 3.0, float(DEFAULTS["m"]), 0.05, key="set_m", **KEEP,
                             help="Scales how much more a put costs the further it is out of the money. 0 = no wing "
                                  "premium, 1 = as the Cboe SKEW index implies.")
-        nu = st.number_input("Vol multiplier nu", 0.5, 2.0, float(DEFAULTS["nu"]), 0.05, key="set_nu", **KEEP,
+        nu = st.number_input("Volatility multiplier (nu)", 0.5, 2.0, float(DEFAULTS["nu"]), 0.05, key="set_nu", **KEEP,
                              help="Scales every implied volatility. Below 1, all options are cheaper than the VIX "
                                   "implies.")
-        h = st.number_input("Half-spread h (x mid)", 0.0, 0.5, float(DEFAULTS["h"]), 0.01, key="set_h", **KEEP,
+        h = st.number_input("Half-spread (h)", 0.0, 0.5, float(DEFAULTS["h"]), 0.01, key="set_h", **KEEP,
                             help="Paid on every option trade: 0.04 buys 4% above the mid price and sells 4% below.")
         offset = st.number_input("Roll offset (business days)", 0, 20, int(DEFAULTS["offset"]), 1,
                                  key="set_offset", **KEEP,
                                  help="Trades every option roll this many business days later: a test of timing luck.")
-    with st.spinner("Validating the option pricer against Cboe PPUT / PPUT3M / CLL..."):
+    with st.spinner("Checking the option model..."):
         try:  # the replicas fill on Cboe's convention (mid + FILL_ADD through 2015), h = 0: h is the strategies' spread
             v = validation_cached(float(m), float(nu), 0.0)
-            sb.markdown(f"model-priced options: validation **{'PASS' if v['passed'].all() else 'FAIL'}**")
-            sb.caption(", ".join(f"{k} {'pass' if ok else 'fail'}" for k, ok in v["passed"].items())
-                       + ". Replicas of Cboe's put and collar indices, tested out of sample: correlation "
-                       f"{v['corr'].min():.2f} or better, growth {v['dcagr'].min() * 100:+.1f} to "
-                       f"{v['dcagr'].max() * 100:+.1f} points a year against the real index. See Methodology.")
+            sb.markdown(f"Option model: {':green[**PASS**]' if v['passed'].all() else ':red[**FAIL**]'}",
+                        help="The model rebuilds three Cboe option indices and is compared with the real ones on dates "
+                             "it was not fitted on: "
+                             + ", ".join(f"{k} {'passes' if ok else 'fails'}" for k, ok in v["passed"].items())
+                             + f". Correlation {v['corr'].min():.2f} or better; growth {v['dcagr'].min() * 100:+.1f} to "
+                             f"{v['dcagr'].max() * 100:+.1f} points a year against the real index. Details on the "
+                             "Methodology page.")
         except ValueError as e:
-            sb.markdown(f"model-priced options: validation **n/a** ({e})")
+            sb.markdown("Option model: **not checked**", help=str(e))
     s = {"start": start, "end": end, "dd_cap": dd_cap, "rebalance": rebalance, "band": band or None, "tc": tc,
          "funding": funding if leverage else "carve_out", "leverage": leverage, "m": float(m), "nu": float(nu),
          "h": float(h), "offset": int(offset)}
@@ -367,10 +385,11 @@ def cards(gap: str = "medium") -> DeltaGenerator:
     return st.container(horizontal=True, gap=gap)
 
 
-def delta(bp: float, unit: str) -> dict:
-    """st.metric's delta arguments for a change in basis points; no arrow and no colour when it rounds to zero."""
-    bp = round(float(bp), 0) + 0.0  # + 0.0: no "-0"
-    return {"delta": f"{bp:+.0f} {unit}"} | ({"delta_color": "off", "delta_arrow": "off"} if bp == 0 else {})
+def delta(x: float, unit: str, digits: int = 0) -> dict:
+    """st.metric's delta arguments for a change (basis points, or points with a digit); no arrow and no colour when it
+    rounds to zero."""
+    x = round(float(x), digits) + 0.0  # + 0.0: no "-0"
+    return {"delta": f"{x:+.{digits}f} {unit}"} | ({"delta_color": "off", "delta_arrow": "off"} if x == 0 else {})
 
 
 def rebalance_rule(c: Candidate, s: dict) -> str:
@@ -380,26 +399,93 @@ def rebalance_rule(c: Candidate, s: dict) -> str:
     return c.rebalance if own else s["rebalance"]
 
 
-def require_portfolio() -> tuple[Portfolio, pd.Series]:
-    """The loaded Portfolio and its core returns inside the sidebar's dates, named in a caption; st.stop() with a
-    pointer to the Portfolio page when none is loaded (or the dates leave under MIN_DAYS)."""
+def signed(x: float, fmt: str = "+.2%") -> str:
+    """x as markdown in the colour of its sign, green up and red down; plain when it prints as zero."""
+    text = f"{x:{fmt}}"
+    return f":{'green' if x > 0 else 'red'}[{text}]" if text.strip("+-0.%") else text
+
+
+def quote_line(name: str, facts: dict[str, str], about: str | None = None) -> None:
+    """The line under the page bar: what is being looked at (amber), then its figures, label and value."""
+    with st.container(horizontal=True, key="quote_line"):
+        st.markdown(f":orange[**{name}**]", help=about)
+        for label, value in facts.items():
+            st.markdown(f":gray[{label}] {value}")
+
+
+def held(row: dict) -> dict:
+    """What a haven did at the weight it is read at (catalog.ce_point's w_eval, so a rejected one shows its cost): that
+    point with dd_change, the change in max drawdown, and crash_change, the mean change over the sample's crash windows
+    (NaN without one)."""
+    point, t = catalog.ce_point(row), row["_table"]
+    change = t.loc[point["w_eval"]] - t.loc[0.0]
+    return point | {"dd_change": float(change["max_dd"]),
+                    "crash_change": float(change[[k for k in t if k.startswith("crash:")]].mean())}
+
+
+def reason(row: dict) -> str:
+    """A few words on why an evaluate row got its verdict; "" for a pass."""
+    if row["verdict"] == "insufficient history":
+        return "under 10 years" if row["years"] < 10 else "no crash in sample"
+    if row["verdict"] == "not cost-effective":
+        if row["w_star"] > 0:
+            return "median path loses"
+        return "only a smaller size gains" if catalog.COARSE in row.get("notes", "") else "every size loses"
+    checks = [c for c in row["robustness"].split(", ") if not c.endswith("n/a")]
+    failed = sum(c.endswith(" fail") for c in checks)
+    return f"{failed} of {len(checks)} checks failed" if failed else ""
+
+
+def verdict_card(col: DeltaGenerator, label: str, bp: float, verdict: str, why: str = "", about: str | None = None) -> None:
+    """A metric card with a haven's change in growth and, in the verdict's colour, the verdict and a few words of why."""
+    word = VERDICT[verdict]
+    col.metric(label, signed(bp, "+.0f") + " bp", f"{word}: {why}" if why else word, delta_color=VERDICT_COLOUR[word],
+               delta_arrow="off", help=about)
+
+
+def plot(fig: go.Figure, about: str | None = None, key: str | None = None) -> None:
+    """A chart under its own title line, which wraps on a phone and holds the info button (`about`: how the chart is
+    worked out)."""
+    st.markdown("#### " + re.sub(r"([*_$~\[\]])", r"\\\1", fig.layout.title.text), help=about)
+    fig.update_layout(title=None, margin={"t": 24})
+    st.plotly_chart(fig, key=key)
+
+
+def require_portfolio(title: str) -> tuple[Portfolio, pd.Series]:
+    """The page's quote line and title, then the loaded Portfolio and its core returns inside the sidebar's dates;
+    st.stop() with a pointer to the Portfolio page when none is loaded (or the dates leave under MIN_DAYS)."""
+    top = st.container()
+    st.title(title)
     if "portfolio" not in st.session_state:
-        st.warning("No portfolio loaded yet: build one on the **Portfolio** page first.")
+        st.warning("No portfolio loaded. Build one on the **Portfolio** page.")
         st.stop()
     core = window(st.session_state["core_r"])
     if (n := len(st.session_state["core_r"])) < MIN_DAYS:
-        st.warning(f"The holdings share {n} trading days of prices; the analysis needs {MIN_DAYS} (a year). On the "
-                   "**Portfolio** page, switch on **Fill short histories with the S&P 500 TR** or drop the newest one.")
+        st.warning(f"Only {n} trading days shared, {MIN_DAYS} needed. On the **Portfolio** page, turn on **Fill short "
+                   "histories** or drop the newest holding.")
         st.stop()
     if len(core) < MIN_DAYS:
-        st.warning(f"The sidebar's dates leave {len(core)} trading days of the portfolio's history; the analysis needs "
-                   f"{MIN_DAYS} (a year). Widen the dates, or see the **Portfolio** page for its sample.")
+        st.warning(f"Only {len(core)} trading days between the sidebar's dates, {MIN_DAYS} needed. Widen the dates.")
         st.stop()
     p = st.session_state["portfolio"]
-    top = sorted(p.weights.items(), key=lambda kv: -kv[1])
-    st.caption("Portfolio: " + ", ".join(f"{'S&P 500 TR' if t == '^SP500TR' else t} {w:.0%}" for t, w in top[:6])
-               + (f" and {len(top) - 6} more" if len(top) > 6 else "") + ". Change it on the Portfolio page.")
+    with top:
+        portfolio_line(p, core)
     return p, core
+
+
+def portfolio_line(p: Portfolio, core: pd.Series) -> None:
+    """quote_line of the loaded portfolio over `core`'s dates."""
+    held = sorted(p.weights.items(), key=lambda kv: -kv[1])
+    nav = metrics.nav_from_returns(core)
+    before = nav[nav.index.year < nav.index[-1].year]
+    quote_line(
+        ", ".join(f"{'S&P 500 TR' if t == '^SP500TR' else t} {w:.0%}" for t, w in held[:6])
+        + (f" and {len(held) - 6} more" if len(held) > 6 else ""),
+        {"Last day": signed(nav.iloc[-1] / nav.iloc[-2] - 1),
+         f"{nav.index[-1]:%Y}": signed(nav.iloc[-1] / (before.iloc[-1] if len(before) else nav.iloc[0]) - 1),
+         "CAGR": signed(metrics.cagr(nav)), "Max drawdown": signed(metrics.max_drawdown(nav), "+.1%"),
+         "Sample": f"{nav.index[0]:%Y-%m-%d} to {nav.index[-1]:%Y-%m-%d}"},
+        "The loaded portfolio. Load another on the Portfolio page. CAGR: compound growth a year.")
 
 
 def read_upload(f: UploadedFile) -> str:
@@ -439,25 +525,19 @@ def follow(key: str, default: object) -> None:
     st.session_state[f"default:{key}"] = (owner, default)
 
 
-def note(text: str) -> None:
-    """Provenance caption: PROVENANCE's wording for "self-reported" / "model-priced", else text as given
-    (e.g. "Cboe index levels back-tested before 2015-08-03")."""
-    st.caption("Provenance: " + PROVENANCE.get(text, text))
-
-
 def price_note(core: pd.Series, runs: list[EvalArgs]) -> None:
-    """note() on the option prices behind these option havens' runs: the model's or, with a chain file, on what share
-    of the days its quotes priced every option held."""
+    """A caption on the option prices behind these option havens' runs: the model's or, with a chain file, on what
+    share of the days its quotes priced every option held."""
     if not any(a.chain_path for a in runs):
-        note("model-priced")
+        st.caption("Modelled option prices, not traded quotes", help=MODELLED)
         return
     share = []
     for a in runs:
         sleeve, _ = sleeve_cached(core, a.params, a.pricing, a.chain_path, a.cover)
         real = sleeve.attrs["fallback_quotes"][sleeve.attrs["coverage"] > 0] == 0  # on the days with an option held
         share.append(f"{candidate_from_tuple(a.params).name} {real.mean() if len(real) else 0:.1%}")
-    note(f"Real quotes from {Path(runs[0].chain_path).name} where it has them. Days on which they priced every "
-         f"option held: {', '.join(share)}. On the other days the model priced at least one option.")
+    st.caption(f"Real quotes from {Path(runs[0].chain_path).name}, share of days: {', '.join(share)}", help=(
+        f"Days on which the file priced every option held. On the others the model priced at least one. {MODELLED}"))
 
 
 def fingerprint(core: pd.Series) -> tuple:
@@ -472,14 +552,13 @@ def evaluated(core: pd.Series) -> dict:
     dates or another setting since)."""
     ev = st.session_state.get("evaluated")
     if ev and st.session_state.get("evaluated_on") != (fingerprint(core), dict(settings())):
-        st.info("The portfolio, its dates, a sidebar setting or the market data changed since the last Evaluate: run "
-                "**Evaluate** on the Candidates page again for its results.")
+        st.info("Portfolio, settings or data changed. Run **Evaluate** again on the Candidates page.")
         return {}
     return ev or {}
 
 
 def launch_note(c: Candidate, start: pd.Timestamp) -> None:
-    """The "back-tested before <launch>" caption for a Cboe index candidate whose sample starts before the launch."""
+    """The "back-tested before" caption for a Cboe index candidate whose sample starts before the launch."""
     launch = catalog.LAUNCH.get(c.source) if c.kind == "index" else None
     if launch and start < pd.Timestamp(launch):
-        note(f"{c.name}: Cboe index levels back-tested before {launch}")
+        st.caption(f"{c.name}: Cboe back-test before {launch}")

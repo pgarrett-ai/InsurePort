@@ -24,18 +24,18 @@ def take_upload() -> None:
     st.session_state["preset"] = f"Uploaded: {f.name}"
 
 
+top = st.container()  # the loaded portfolio's quote line, once Build below has run
 st.title("Portfolio")
-st.write("Holdings as weights (fractions or percent) or as share counts; a `CASH` row is cash. Edit the table, "
-         "then **Build** to fetch prices and compute the portfolio's daily returns.")
-
+picked, loaded = st.columns([3, 2], gap="large")
 presets = sorted(p.name for p in common.SAMPLES.glob("*.csv"))
 uploads = st.session_state.get("uploads", {})  # the last valid upload: its name in the picker -> its text
-source = st.selectbox("Portfolio to load", [*presets, *uploads], key="preset", **common.KEEP,
-                      format_func=lambda n: common.SAMPLE_NAMES.get(n, n))
-st.file_uploader("...or upload a holdings CSV: a `ticker` column plus `weight` or `shares`, at most 1 MB",
-                 type="csv", key="upload", on_change=take_upload)
-if error := st.session_state.pop("upload_error", None):
-    st.error(error)
+with picked:
+    source = st.selectbox("Preset", [*presets, *uploads], key="preset", **common.KEEP,
+                          format_func=lambda n: common.SAMPLE_NAMES.get(n, n))
+    st.file_uploader("Upload CSV", type="csv", key="upload", on_change=take_upload,
+                     help="A `ticker` column plus `weight` or `shares`, at most 1 MB.")
+    if error := st.session_state.pop("upload_error", None):
+        st.error(error)
 text = uploads[source] if source in uploads else (common.SAMPLES / source).read_text(encoding="utf-8")
 try:
     holdings = portfolio.parse_holdings(text)
@@ -43,27 +43,31 @@ except ValueError as e:
     st.error(f"Holdings not read: {e}")
     st.stop()
 shares = "shares" in holdings
-edited = common.kept_editor(holdings, "holdings", f"editor:{source}:{hash(text)}", num_rows="dynamic", hide_index=True)
-
-c1, c2, c3 = st.columns(3)
+with picked:
+    st.markdown("#### Holdings", help="Weights (fractions or percent) or share counts. A `CASH` row is cash. Edit any cell, "
+                "or add a row at the bottom.")
+    edited = common.kept_editor(holdings, "holdings", f"editor:{source}:{hash(text)}", num_rows="dynamic",
+                                hide_index=True)
+    c1, c2 = st.columns(2, vertical_alignment="bottom")
 if shares:  # one key per unit: a dollar amount must not carry over as a weight (or back) when the preset changes
     cash = c1.number_input("Extra cash ($)", min_value=0.0, value=0.0, step=1_000.0, key="cash_usd",
                            **common.KEEP)
 else:
-    cash = c1.number_input("Extra cash (weight, as a fraction like the table's)", min_value=0.0, value=0.0, step=0.01,
+    cash = c1.number_input("Extra cash (weight)", min_value=0.0, value=0.0, step=0.01,
                            key="cash_w", **common.KEEP,
-                           help="Added to the holdings' weights, then all are rescaled to 100%: "
-                                "0.10 next to weights summing to 1 gives 0.10 / 1.10 = 9.1% cash.")
-value = c2.number_input("Portfolio value ($, sizes the hedge notional)", min_value=1.0, value=1_000_000.0,
+                           help="A fraction, added to the holdings' weights before all are rescaled to 100%: "
+                                "0.10 next to weights that add up to 1 gives 0.10 / 1.10 = 9.1% cash.")
+value = c2.number_input("Portfolio value ($)", min_value=1.0, value=1_000_000.0,
                         step=10_000.0, key="value", **common.KEEP, disabled=shares,
-                        help="Shares mode values the holdings at their last prices instead.")
-proxy = c3.toggle("Fill short histories with the S&P 500 TR", value=False, key="proxy", **common.KEEP,
-                  help="Tickers listed after the S&P 500 TR's first date take its returns before their first price.")
+                        help="Sizes the index puts on the Diagnostics page. Share counts are valued at their last "
+                             "prices instead.")
+proxy = picked.toggle("Fill short histories", value=False, key="proxy", **common.KEEP,
+                      help="A holding listed after the sample starts takes the S&P 500 TR's returns until its first price.")
 
-if st.button("Build", type="primary", key="build"):
+if picked.button("Build portfolio", type="primary", key="build"):
     try:  # the editor's rows pass the same validation as an upload
         h = portfolio.parse_holdings(edited.dropna(how="all").to_csv(index=False))
-        with st.spinner("Computing the portfolio's daily returns..."):
+        with st.spinner("Building..."):
             common.load_portfolio(h, cash, value, proxy)
     except ValueError as e:
         st.error(f"Portfolio not built: {e}")
@@ -71,14 +75,14 @@ if st.button("Build", type="primary", key="build"):
 
 if "portfolio" in st.session_state:
     p, core = st.session_state["portfolio"], st.session_state["core_r"]
-    st.subheader("Loaded portfolio")
-    c = common.cards()
-    c.metric("Sample start", f"{core.index[0]:%Y-%m-%d}")
-    c.metric("Sample end", f"{core.index[-1]:%Y-%m-%d}")
-    c.metric("Value", f"${p.value:,.0f}")
-    weights = pd.Series(p.weights, name="weight").rename_axis("ticker").sort_values(ascending=False).to_frame()
-    st.dataframe(weights.style.format("{:.1%}"))
-    if st.session_state["proxied"]:
-        common.note(f"S&P 500 TR returns stand in for {', '.join(st.session_state['proxied'])} before their first "
-                    "price (proxy fill): those years are back-filled, not the holdings' own history.")
-    st.caption("Next: **Diagnostics** for its crash exposure, **Candidates** to test safe havens.")
+    if len(shown := common.window(core)) >= common.MIN_DAYS:
+        with top:
+            common.portfolio_line(p, shown)
+    with loaded:
+        st.subheader("Loaded portfolio")
+        st.metric("Value", f"${p.value:,.0f}")
+        weights = pd.Series(p.weights, name="weight").rename_axis("ticker").sort_values(ascending=False).to_frame()
+        st.dataframe(weights.style.format("{:.1%}"))
+        if st.session_state["proxied"]:
+            st.caption(f"S&P 500 as proxy: {', '.join(st.session_state['proxied'])}", help=(
+                "Its returns stand in before each holding's first price. Those years are not the holdings' own history."))

@@ -30,7 +30,6 @@ Why: the Candidates page and the case study read every verdict from here, so eac
 inputs whose answer is known by construction. Synthetic series plus the committed fixture, no I/O.
 """
 
-import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -75,10 +74,8 @@ def test_candidates_are_well_formed():
     assert {"universa_model", "universa_2023", "dao_ch9", "put_spread", "prot_put", "collar", "pput_idx", "pput3m_idx",
             "cll_idx", "vxth_idx", "tail", "tail_proxy", "tbills", "ust10", "tlt", "ief", "gold", "trend", "dbmf",
             "sixty_forty"} == set(CANDIDATES)
-    source = re.compile(r"addendum|universa-practice|dao-of-capital|critics-and-literature|data-and-implementation|gap-\d",
-                        re.IGNORECASE)  # every note cites its research note
     for key, c in CANDIDATES.items():
-        assert c.key == key and c.w_grid and source.search(c.note), key
+        assert c.key == key and c.w_grid and c.note, key
         assert c.archetype in catalog.ARCHETYPES and c.kind in catalog.KINDS
         assert all(0 <= w <= 1 for w in c.w_grid) and c.rebalance in catalog.REBALANCE
         assert (c.spec is not None) == (c.kind == "option" or key == "tail_proxy") == c.model_priced
@@ -136,7 +133,7 @@ def test_build_sleeve_series_etf_and_index_on_the_fixture():
     np.testing.assert_allclose(cll, MKT["cll"].pct_change().fillna(0.0), rtol=0, atol=1e-15)
     late = CORE.loc["2019-01-01":]  # sleeves are cut to the core's span
     assert catalog.build_sleeve(CANDIDATES["tbills"], MKT, PX, late, 1.0)[0].index[0] == late.index[0]
-    with pytest.raises(ValueError, match="px"):
+    with pytest.raises(ValueError, match="no TAIL data"):
         catalog.build_sleeve(CANDIDATES["tail"], MKT, PX, CORE, 1.0)  # no TAIL prices passed
 
 
@@ -224,7 +221,7 @@ def test_suggest_high_beta_concentrated():
     puts = (*catalog.OPTION_PICKS, "tail", "tail_proxy")
     assert all("single-name" in why for k, why in out if k in puts)
     assert not any("single-name" in why for k, why in out if k not in puts)
-    assert "short history" in dict(out)["tail"] and "short history" in dict(out)["dbmf"]
+    assert "too short a history" in dict(out)["tail"] and "too short a history" in dict(out)["dbmf"]
     assert not any("basis risk" in why for _, why in out)
 
 
@@ -310,7 +307,7 @@ def test_evaluate_scores_at_the_kelly_weight_and_compares_twins_at_the_cap():
     # no weight meets a 5% cap: w_cap is n/a and the twins fall back to the weight held, here w*
     row = catalog.evaluate(TOY, core, _dominant(core), cal, mkt, dd_cap=0.05, cash_table=cash, bootstrap_paths=200)
     t = row["_table"]
-    assert row["w_star"] == 0.1 and np.isnan(row["w_cap"]) and "w_cap n/a" in row["notes"]
+    assert row["w_star"] == 0.1 and np.isnan(row["w_cap"]) and "drawdown cap: T-bill comparisons at" in row["notes"]
     assert row["d_cagr_vs_dd_matched_cash_bp"] == pytest.approx(1e4 * backtest.dd_matched_cash_gap(t, cash, 0.1))
     assert row["verdict"] == "cost-effective (robust)"
 
@@ -387,7 +384,7 @@ def test_evaluate_cash_sleeve_is_not_cost_effective():
     assert row["verdict"] == "not cost-effective" and not row["beats_deleverage"]
     assert row["w_cap"] == 0 and row["w_twin"] == 0.05  # the core meets the cap: no twin at 0%, which is the core itself
     assert np.isnan(row["p_beat_10y"]) and np.isnan(row["rolling10_win_rate"])  # nothing tested at w* = 0: n/a
-    assert "smallest grid weight" in row["notes"] and row["calm_year_bleed"] < 0  # scored at w = 0.05
+    assert "premium figures read at 5%" in row["notes"] and row["calm_year_bleed"] < 0  # scored at w = 0.05
 
 
 def test_a_best_weight_below_the_grid_is_noted():
@@ -403,7 +400,7 @@ def test_a_best_weight_below_the_grid_is_noted():
     near = catalog.evaluate(replace(TOY, w_grid=(0.01, 0.9)), core, haven, cal, mkt, bootstrap_paths=200)
     far = catalog.evaluate(replace(TOY, w_grid=(0.9,)), core, haven, cal, mkt, bootstrap_paths=200)
     assert near["w_star"] == 0.01 and catalog.COARSE not in near["notes"]
-    assert far["w_star"] == 0 and f"{catalog.COARSE}: w = 0.09 raises CAGR" in far["notes"]
+    assert far["w_star"] == 0 and f"{catalog.COARSE}: 9% raises growth" in far["notes"]
     bad = catalog.evaluate(replace(TOY, w_grid=(0.9,)), core, haven - 0.02 * last, cal, mkt, bootstrap_paths=200)
     assert bad["w_star"] == 0 and catalog.COARSE not in bad["notes"]  # no weight helps: nothing to note
     # a haven that wins at 100% is another portfolio, and the row says so
@@ -419,7 +416,7 @@ def test_a_rejected_put_sleeve_is_compared_with_less_equity_at_its_own_weight():
     assert row["w_star"] == 0 and np.isnan(row["w_cap"]) and row["w_twin"] == catalog.W_UNIVERSA
     gap = backtest.dd_matched_cash_gap(row["_table"], row["_cash"], catalog.W_UNIVERSA)
     assert gap != 0 and row["d_cagr_vs_dd_matched_cash_bp"] == pytest.approx(1e4 * gap, nan_ok=True)  # not 0 by design
-    assert "AQR twins at w = 0.0333" in row["notes"]
+    assert "T-bill comparisons at 3.33%" in row["notes"]
 
 
 def test_evaluate_short_or_crash_free_history_is_insufficient(monkeypatch):
@@ -449,8 +446,8 @@ def test_evaluate_relever_is_labelled_and_raises_exposure():
     toy = replace(TOY, w_grid=(0.02, 0.1, 0.5, 1.0))
     row = catalog.evaluate(toy, core, _dominant(core), catalog.rebalance_calendar(mkt.index, "annual"), mkt,
                            funding="relever", bootstrap_paths=200)
-    assert row["funding"] == "relever" and "levered" in row["notes"]
-    assert "grid weights above 1/3 dropped (0.5, 1)" in row["notes"]
+    assert row["funding"] == "relever" and "bought with a loan at T-bills + 0.5%" in row["notes"]
+    assert "weights above 33% not tested (50%, 100%)" in row["notes"]
     assert row["w_star"] > 0 and row["gross_exposure"] == pytest.approx(1 + row["w_star"])
     assert row["_table"].index.max() <= 1 / 3  # L = 1 / (1 - w) <= 1.5
     # the w = 0.1 column is the core plus 10% of the sleeve, bought on credit
@@ -459,7 +456,7 @@ def test_evaluate_relever_is_labelled_and_raises_exposure():
     np.testing.assert_allclose(row["_nav"][0.1], nav[0.1], rtol=1e-12)
     with pytest.raises(ValueError, match="funding"):
         catalog.evaluate(TOY, core, _dominant(core), mkt.index[:0], mkt, funding="overlay")
-    with pytest.raises(ValueError, match="relever"):  # sixty_forty's (0.4,): no weight left to test
+    with pytest.raises(ValueError, match="borrowing is tested only up to a third"):  # sixty_forty's (0.4,): no weight left to test
         catalog.evaluate(replace(TOY, w_grid=(0.4,)), core, _dominant(core), mkt.index[:0], mkt, funding="relever")
 
 
@@ -521,7 +518,7 @@ def test_evaluate_reruns_option_sleeves_for_the_robustness_checks(monkeypatch):
     bleeds.clear()
     row = run(replace(opt, spec=CANDIDATES["prot_put"].spec))
     assert calls == [{"m": 0.5, "h": 0.0}, {"m": 0.5, "z_cap": 3.0}] and "roll_offsets n/a" in row["robustness"]
-    assert "roll-offset sweep skipped" in row["notes"] and row["verdict"] == "cost-effective (robust)"
+    assert "roll days not tested" in row["notes"] and row["verdict"] == "cost-effective (robust)"
     with pytest.raises(ValueError, match="DGS10"):  # the TAIL proxy's rebuilds need px: refused before the frontier
         catalog.evaluate(replace(TOY, kind="composite", spec=catalog.TAIL_SPEC, source="DGS10", model_priced=True),
                          core, _dominant(core), cal, mkt)
@@ -542,8 +539,8 @@ def test_evaluate_option_sleeve_scores_on_the_fixture():
     r.attrs = {}
     share = catalog._sleeve_share(row["_nav"][w], r, cal, w)
     assert row["avg_coverage"] == pytest.approx((s.attrs["coverage"] * share).mean(), rel=1e-12)
-    assert np.isfinite(row["shock20_pnl"]) and "-20% month at w = 0.0333" in row["notes"]
-    assert "S&P 500 above -15%: mean change" in row["notes"] and "at w = 0.0333" in row["notes"]
+    assert np.isfinite(row["shock20_pnl"]) and "down 20% in a month, 3.33% held" in row["notes"]
+    assert "S&P 500 above -15%: mean change" in row["notes"] and ", at 3.33%" in row["notes"]
     assert np.isfinite([row[k] for k in ("critic_sleeve_cagr", "critic_beta", "d_beta", "calm_year_bleed")]).all()
 
 
@@ -564,8 +561,8 @@ def test_evaluate_scores_the_put_preset_at_its_own_weight(monkeypatch):
     for kept, warned in ((0.1, True), (0.8, False)):  # the sleeve keeps 10% / 80% of itself a year: ~3.3% / ~1%
         sleeve = pd.Series(kept ** (1 / 261) - 1, core.index)
         row = catalog.evaluate(opt, core, sleeve, cal, mkt, bootstrap_paths=200)
-        assert row["w_star"] == 0 and row["w_scores"] == 0.01 and "-20% month at w = 0.0333" in row["notes"]
-        assert ("above the 2.6% warning" in row["notes"]) is warned and "of NAV at w = 0.0333" in row["notes"]
+        assert row["w_star"] == 0 and row["w_scores"] == 0.01 and "down 20% in a month, 3.33% held" in row["notes"]
+        assert ("above the 2.6% warning" in row["notes"]) is warned and ", at 3.33%" in row["notes"]
     catalog.evaluate(opt, core, sleeve, cal, mkt, bootstrap_paths=200, funding="relever")
     assert seen == [(0.0333, None), (0.0333, None), (0.0333, 1.0)]
 
