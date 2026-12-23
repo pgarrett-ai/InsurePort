@@ -122,14 +122,14 @@ def test_candidate_frontier_and_score_tables():
                                                        for x in ("w_star", "d_cagr_bp", "verdict")} <= set(m.columns)
 
 
-def test_aqr_table_twins_at_w_cap_or_the_weight_held():
+def test_aqr_table_twins_at_w_cap_or_w_star():
     t = cs.aqr_table(rows())
     assert {"core", "candidate", "w_twin", "d_cagr_vs_dd_matched_cash_bp", "w_cash_twin", "maxdd_cash_twin",
             "dd_gap_vs_cagr_matched_cash", "beats_deleverage", "critic_sleeve_cagr", "critic_sleeve_sharpe",
             "critic_alpha", "critic_beta"} <= set(t.columns) and len(t) == len(PAIRS)
     for _, r in t.iterrows():
         row = rows()[r["core"], r["candidate"]]
-        assert r["w_twin"] == (row["w_cap"] if row["w_cap"] > 0 else catalog.w_eval(row)) and r["w_twin"] > 0
+        assert r["w_twin"] == (row["w_star"] if np.isnan(row["w_cap"]) else row["w_cap"])
         twin = backtest.cagr_matched_cash_dd(row["_table"], row["_cash"], r["w_twin"])
         assert r["w_cash_twin"] == pytest.approx(twin["w_cash"], nan_ok=True)
 

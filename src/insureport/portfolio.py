@@ -33,8 +33,8 @@ def parse_holdings(text: str) -> pd.DataFrame:
 
     The header needs `ticker` plus exactly one of `weight` / `shares` (case and surrounding
     spaces ignored; other columns are ignored). Tickers are stripped and upper-cased and must
-    match TICKER_RE ("CASH" is a ticker). Weights written with a % sign (all of them, or none) or
-    summing to more than 1.5 are percents and are divided by 100. Raises ValueError on empty input, a missing or repeated ticker / weight /
+    match TICKER_RE ("CASH" is a ticker). Weights summing to more than 1.5 are percents and are
+    divided by 100. Raises ValueError on empty input, a missing or repeated ticker / weight /
     shares column, a row with
     more fields than the header (pandas' "Expected 2 fields in line 3, saw 3"), more than 50
     rows, a bad or duplicate ticker, or a negative / non-numeric value.
@@ -46,7 +46,6 @@ def parse_holdings(text: str) -> pd.DataFrame:
     df = pd.read_csv(io.StringIO(text), header=None, dtype=str, keep_default_na=False)
     cols = [c.strip().lower() for c in df.iloc[0]]
     df = df.iloc[1:]
-    df = df[df.apply(lambda c: c.str.strip()).ne("").any(axis=1)]  # a cleared spreadsheet row exports as ","
     if cols.count("ticker") != 1:
         raise ValueError(f"need exactly one column 'ticker', got {cols}")
     kinds = [c for c in cols if c in ("weight", "shares")]
@@ -65,19 +64,14 @@ def parse_holdings(text: str) -> pd.DataFrame:
     dup = tickers[tickers.duplicated()].unique().tolist()
     if dup:
         raise ValueError(f"duplicate ticker {dup}")
-    text_values = df[kind].str.strip()
-    percent = text_values.str.endswith("%") & (kind == "weight")
-    if percent.any() and not percent.all():
-        raise ValueError("some weights have a % sign and some do not: write them all the same way")
-    values = pd.to_numeric(text_values.str.removesuffix("%") if percent.any() else text_values,
-                           errors="coerce").astype(float)
+    values = pd.to_numeric(df[kind].str.strip(), errors="coerce").astype(float)
     nonnum = tickers[~np.isfinite(values)].tolist()
     if nonnum:
         raise ValueError(f"non-numeric {kind} for {nonnum}")
     neg = tickers[values < 0].tolist()
     if neg:
         raise ValueError(f"negative {kind} for {neg}")
-    if percent.any() or kind == "weight" and values.sum() > 1.5:
+    if kind == "weight" and values.sum() > 1.5:
         values = values / 100
     return pd.DataFrame({"ticker": tickers.tolist(), kind: values.tolist()})
 
@@ -115,7 +109,7 @@ def to_portfolio(holdings: pd.DataFrame, last_prices: pd.Series | None = None, c
 def cash_returns(rf: pd.Series) -> pd.Series:
     """Daily T-bill return rf_{t-1} * (calendar days from t-1 to t) / 360; the first row is 0."""
     out = rf.shift(1) * rf.index.to_series().diff().dt.days / 360
-    out.iloc[:1] = 0.0  # a slice: an empty series stays empty
+    out.iloc[0] = 0.0
     return out
 
 

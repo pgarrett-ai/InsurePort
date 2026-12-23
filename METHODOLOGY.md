@@ -2,7 +2,7 @@
 
 This document describes every formula, data source, modelling choice, validation result and known limitation in InsurePort. It is written against the code in `src/insureport/` (module and function names are given as `module.function`) and the outputs committed with it.
 
-**Where the numbers come from.** Validation numbers come from `scripts/calibrate.py`: the table it writes to `figures/validation_table.md`, and the sensitivity rows it prints (sections 5.4 and 5.7). Case-study numbers come from `figures/case_study_tables.md`, written by `scripts/case_study.py` (market data to 2026-10-09; its header has the run date) and copied into [`CASE_STUDY.md`](https://github.com/pgarrett-ai/InsurePort/blob/main/CASE_STUDY.md) with table ids such as "t08". Formula checks come from the test suite (`tests/`), cited by test name. Figures quoted from books and papers are marked with their reference in section 11. Numbers move when the data refresh.
+**Where the numbers come from.** Validation numbers come from `scripts/calibrate.py`: the table it writes to `figures/validation_table.md`, and the sensitivity rows it prints (sections 5.4 and 5.7). Case-study numbers come from `figures/case_study_tables.md`, written by `scripts/case_study.py` (run of 2026-10-11, market data to 2026-10-09) and copied into [`CASE_STUDY.md`](https://github.com/pgarrett-ai/InsurePort/blob/main/CASE_STUDY.md) with table ids such as "t08". Formula checks come from the test suite (`tests/`), cited by test name. Figures quoted from books and papers are marked with their reference in section 11. Numbers move when the data refresh.
 
 **Conventions.** Returns are simple decimal returns. CAGR uses calendar days: `(NAV_last / NAV_first) ^ (365.25 / days) - 1`. "bp" means basis points a year. "dCAGR" is the CAGR of the hedged portfolio minus that of the unhedged one. The core is the user's portfolio; a sleeve is the safe haven added to it; w is the sleeve's share of the portfolio.
 
@@ -128,7 +128,7 @@ A back-filled regressor can fill but never fits (2007 VIX1Y is not fitted on reg
 
 ### 2.6 Caching and failure handling
 
-Each series is cached as one parquet file at `{INSUREPORT_DATA_DIR}/{source}/{key}.parquet`, where `INSUREPORT_DATA_DIR` is an environment variable (default `./data`, gitignored). A file older than 20 hours is refetched, always as full history. A failed, empty or truncated refresh (one that loses more than 1% of the cached rows, or either end of them) never overwrites the cache: the stale series is returned with a logged warning, or an empty series when there is no cache. `INSUREPORT_OFFLINE=1` makes both network functions raise; the test suite sets it.
+Each series is cached as one parquet file at `{INSUREPORT_DATA_DIR}/{source}/{key}.parquet`, where `INSUREPORT_DATA_DIR` is an environment variable (default `./data`, gitignored). A file older than 20 hours is refetched, always as full history. A failed or empty refresh never overwrites the cache: the stale series is returned with a logged warning, or an empty series when there is no cache. `INSUREPORT_OFFLINE=1` makes both network functions raise; the test suite sets it.
 
 ### 2.7 The annual table
 
@@ -272,7 +272,7 @@ overlay mode:  A = (A + C) / (1 + coverage * u / S),   C = 0
                N = coverage * A / S,   n_j = qty_j N        (the premium is financed by selling stock)
 ```
 
-Premium mode is a cash sleeve that spends a budget on options each roll (Universa-style tail hedges, put spreads). Overlay mode holds the underlying plus options on coverage times its value (protective put, collar, the Cboe replicas). A leg held over a roll keeps its contracts while the stock is resized, so a collar's three-month put drifts a few percent from the stock it covers until its own roll. New legs are booked at cost, so the spread shows up in the next day's return. If a sleeve's NAV falls to 1e-12 of its value at the previous event, the day's return is -100% exactly and the sleeve restarts from unit capital; the portfolio engine refills it at its next rebalance. Output columns: `ret`, `event`, `premium_paid` (budget over NAV on event days), `coverage` (long option notional over NAV) and `fallback_quotes`.
+Premium mode is a cash sleeve that spends a budget on options each roll (Universa-style tail hedges, put spreads). Overlay mode holds the underlying plus options on coverage times its value (protective put, collar, the Cboe replicas). New legs are booked at cost, so the spread shows up in the next day's return. If a sleeve's NAV falls to 1e-12 of its value at the previous event, the day's return is -100% exactly and the sleeve restarts from unit capital; the portfolio engine refills it at its next rebalance. Output columns: `ret`, `event`, `premium_paid` (budget over NAV on event days), `coverage` (long option notional over NAV) and `fallback_quotes`.
 
 ### 4.3 Events: rolls, monetization, harvests
 
@@ -301,8 +301,7 @@ bond proxy:  hold a par bond with coupon c = y_{t-1} (percent, semiannual) and m
              P_t = (c/2) (1 - (1 + i)^(-2M)) / i + 100 (1 + i)^(-2M)
              ret_t = P_t / 100 - 1 + (c / 100) * days / 365
 trend:       at each month end, signal = TR_t / TR_{t-252} - CB_t / CB_{t-252}
-             (TR the S&P 500 total-return index, CB the compounded T-bill index, 252 rows,
-             on the full history from 1988, so the 1990 sample starts with a signal);
+             (TR the S&P 500 total-return index, CB the compounded T-bill index, 252 rows);
              next month's position = 1 if the signal > 0, else 0 (long / flat);
              ret_t = cash_t + position * (r_spx,t - cash_t)
 ```
@@ -321,7 +320,7 @@ Cambria's TAIL ETF has traded only since 2017, so the catalog also rebuilds its 
 |---|---|---|---|---|
 | `universa_model` | insurance | On the first trading day of each month, a tranche of 30% out-of-the-money SPX puts on the third monthly expiry (about 11 weeks), sold two rolls later with 14 to 18 days left (11 when the month opens on a Friday market holiday). Budget: 6% of the sleeve's year-end NAV a month, 0.20% of portfolio NAV at w = 3.33%. Year-end harvest into T-bills. No profit-taking trigger. | 0.25% to 6% in 0.25% steps, and 3.33% | year-end |
 | `universa_2023` | insurance | The same sleeve at 98/2 (display preset) | 2% | quarter-end |
-| `dao_ch9` | insurance | 2-month SPX puts at \|delta\| 0.005, sold after a month; each roll spends the sleeve's cash and the portfolio resets at each roll (0.5% of NAV a month at w = 0.5%) | 0.05% to 2% | each roll |
+| `dao_ch9` | insurance | 2-month SPX puts at \|delta\| 0.005, sold after a month; each roll spends the sleeve's cash and the portfolio resets at each roll (0.5% of NAV a month at w = 0.5%) | 0.25% to 2% | each roll |
 | `put_spread` | insurance | Long 10% / short 25% out-of-the-money puts on `universa_model`'s calendar and budget | as `universa_model` | year-end |
 | `prot_put` | insurance | Overlay: 5% out-of-the-money one-month puts held to expiry, on coverage = the core's downside beta | 5% to 100% | each roll |
 | `collar` | insurance | Overlay: a 3-month 95% put every third month and a one-month 110% call sold monthly, coverage = downside beta | 5% to 100% | each roll |
@@ -381,7 +380,7 @@ An index level equal to the one before it is a stale print and is dropped. Cboe'
 | PPUT3M | 2016-01-01 on | <= 2.0% | <= 0.75% | >= 0.85 |
 | CLL | 2008-08-26 on (all of Cboe's file) | <= 2.5% | <= 1.00% | >= 0.85 |
 
-A target passes only if all three hold (`replicate.TOLERANCE`, `replicate.WINDOWS`). The training window is 1990 to 2015 (`replicate.TRAIN_END`). A failure triggers a prominent note in the README, and the app's sidebar shows the validation result (PASS or FAIL per target) on every page but the Overview, which states the failure in its text.
+A target passes only if all three hold (`replicate.TOLERANCE`, `replicate.WINDOWS`). The training window is 1990 to 2015 (`replicate.TRAIN_END`). A failure triggers a prominent note in the README, and the app's sidebar shows the validation result (PASS or FAIL per target) on every page.
 
 ### 5.4 What is fitted, and what is not
 
@@ -486,7 +485,7 @@ Rows run under relever funding are labelled levered, with gross exposure 1 + w*.
 
 ### 6.5 The frontier table
 
-`backtest.frontier` reports, for each w: `cagr`, `ann_vol` (daily, x sqrt(252), or sqrt(365) for a portfolio with weekend prices), `arith_mean` (mean calendar-year return), `vol_tax` (section 1.1), `max_dd`, `calmar` (cagr over |max_dd|), `tuw` (share of days below the running peak), `longest_dd_days` (longest peak-to-recovery span in calendar days), `worst_year`, `turnover`, `cost_drag`, and one column per crash window inside the sample. The 11 crash windows (`metrics.CRASHES`) are Harvey et al.'s eight S&P 500 drawdowns of more than 15% from 1985 to 2018 [Harvey et al. 2019], COVID (2020-02-19 to 2020-03-23), the 2022 rate grind and the 2025 tariff shock. Windows of at most six months count as fast crashes, the others as slow.
+`backtest.frontier` reports, for each w: `cagr`, `ann_vol` (daily, x sqrt(252)), `arith_mean` (mean calendar-year return), `vol_tax` (section 1.1), `max_dd`, `calmar` (cagr over |max_dd|), `tuw` (share of days below the running peak), `longest_dd_days` (longest peak-to-recovery span in calendar days), `worst_year`, `turnover`, `cost_drag`, and one column per crash window inside the sample. The 11 crash windows (`metrics.CRASHES`) are Harvey et al.'s eight S&P 500 drawdowns of more than 15% from 1985 to 2018 [Harvey et al. 2019], COVID (2020-02-19 to 2020-03-23), the 2022 rate grind and the 2025 tariff shock. Windows of at most six months count as fast crashes, the others as slow.
 
 ### 6.6 Best allocation (empirical Kelly) and the drawdown cap
 
@@ -494,7 +493,7 @@ Rows run under relever funding are labelled levered, with gross exposure 1 + w*.
 best_allocation(table, cap) = argmax_w cagr(w) subject to max_dd(w) >= -cap   (ties to the smaller w)
 ```
 
-With no cap this is the empirical Kelly weight w*, the historical CAGR maximum, which is the one sizing rule every candidate is judged at. CAGR is concave in w, so when w* is 0 `evaluate` also tries a tenth of the smallest grid weight, and notes it if CAGR rises there: the grid would start too high. With the drawdown cap (default 30%) it gives w_cap, where the AQR twins are compared (section 6.7). The 30% cap is an InsurePort choice, not a rule from the book; it is close to a 60/40 portfolio's 2007-09 loss (-32.28% for the case study's 60/40 core in that window, t01b).
+With no cap this is the empirical Kelly weight w*, the historical CAGR maximum, which is the one sizing rule every candidate is judged at. With the drawdown cap (default 30%) it gives w_cap, where the AQR twins are compared. The 30% cap is an InsurePort choice, not a rule from the book; it is close to a 60/40 portfolio's 2007-09 loss (-32.28% for the case study's 60/40 core in that window, t01b).
 
 ### 6.7 The AQR twins
 
@@ -503,7 +502,7 @@ Both compare the sleeve with simply holding less equity, using the T-bill fronti
 - **Drawdown-matched gap** (`dd_matched_cash_gap`): CAGR at w minus the T-bill frontier's CAGR at the same maximum drawdown (linear interpolation). Positive means the sleeve beats deleveraging.
 - **CAGR-matched divested twin** (`cagr_matched_cash_dd`, after Israelov [2019]): the T-bill mix with the same CAGR, and the gap between its maximum drawdown and the sleeve portfolio's. When the cash frontier's CAGR is humped, the twin is taken on the deleverage side of the peak.
 
-The comparison weight `w_twin` is w_cap. When no weight meets the cap, or w_cap is 0 (the core itself, so nothing to compare), it is the weight the haven is held at: w* when positive, else the preset's own weight, else the smallest on the grid. `beats_deleverage` is true when the drawdown-matched gap there is positive. The gaps are blank (n/a) when the sleeve's drawdown or CAGR lies outside the cash frontier's range.
+`beats_deleverage` is true when the comparison weight is above 0 and the drawdown-matched gap is positive. The gaps are blank (n/a) when the sleeve's drawdown or CAGR lies outside the cash frontier's range.
 
 ### 6.8 Robustness views
 
@@ -550,7 +549,7 @@ The cartoon havens (`scenarios.BOOK_HAVENS`): insurance (1 - p) / p in the crash
 
 ### 7.3 Estimated mode
 
-The same engine with each regime's returns taken from a backtest: the mean calendar-year return of the portfolio at w over the full years whose S&P 500 return fell in that regime, and p_j the regime's frequency in the 1928-2025 table, as in book mode. A regime with no year in the sample has no return of its own: the Stress lab asks for one before it draws the dice.
+The same engine with each regime's returns taken from a backtest: the mean calendar-year return of the portfolio at w over the full years whose S&P 500 return fell in that regime, and p_j from the count of those years. A regime with no year gets no mass in the growth sums; the case study reads the regime frequencies from the 1928-2025 table instead.
 
 ### 7.4 Kelly and cost-effectiveness
 
@@ -570,7 +569,7 @@ With x_j = (h_j - c_j) / (1 + c_j), and A and B the probability-weighted means o
 G'(0; pi) = pi A + (1 - pi) B   =>   pi* = B / (B - A)
 ```
 
-A small position in the haven raises growth when crashes come more often than pi* (if it pays in crashes, A > B); a larger one needs more. A haven that does worse than the core in crashes and better otherwise (A < B) helps when they come less often than pi*. In the two-state example of section 1.3, pi* = 0.07 (`test_part_three_cartoon_insurance`). On the 1928-2025 table the zero-mean insurance cartoon at 3% has a Kelly weight of 2.22% and pi* = 5.03% (at the 3% weight itself growth breaks even at about 6.4%), against a historical crash frequency of 7.14% (case study t07c). `crash_frequency_sweep` shows g(w) as the crash frequency varies.
+The haven raises growth when crashes come more often than pi* (if it pays in crashes, A > B). In the two-state example of section 1.3, pi* = 0.07 (`test_part_three_cartoon_insurance`). On the 1928-2025 table the zero-mean insurance cartoon at 3% has a Kelly weight of 2.22% and pi* = 5.03%, against a historical crash frequency of 7.14% (case study t07c). `crash_frequency_sweep` shows g(w) as the crash frequency varies.
 
 ### 7.6 The book bootstrap
 
@@ -594,11 +593,11 @@ Pinned by tests: the die at 3.333% / -1.530% with Kelly 0.379 against cash; the 
 
 ### 8.1 The shortlist
 
-`catalog.suggest` reads the diagnostics: always T-bills (the baseline every haven must beat); downside beta of 0.7 or more adds the index-put presets (`universa_model`, `dao_ch9`, `put_spread`, `pput_idx`, `collar`); downside beta below 0.4 adds trend and the 10-year proxy, which need no index beta, and attaches a basis-risk warning to every index-put candidate on the list; then always the 10-year proxy (with 2022 shown), gold, trend, TAIL and DBMF (short histories) and the TAIL proxy. An effective N below 5 or a top holding above 25% attaches "index puts hedge beta, not single-name risk", unless the squared correlation with the S&P 500 is 0.9 or more: an index fund is one holding but no single name.
+`catalog.suggest` reads the diagnostics: always T-bills (the baseline every haven must beat); downside beta of 0.7 or more adds the index-put presets (`universa_model`, `dao_ch9`, `put_spread`, `pput_idx`, `collar`); downside beta below 0.4 adds trend and the 10-year proxy, which need no index beta, and attaches a basis-risk warning to every index-put candidate on the list; then always the 10-year proxy (with 2022 shown), gold, trend, TAIL and DBMF (short histories) and the TAIL proxy. An effective N below 5 or a top holding above 25% attaches "index puts hedge beta, not single-name risk".
 
 ### 8.2 Sizing
 
-Every candidate is judged at its CAGR-maximizing weight w* on its grid (section 6.6). A haven that cuts drawdowns enough to meet the cap is therefore not forced to a larger weight than one that cannot. The book's comparison rule, sizing every haven to the same 5th-percentile 25-year CAGR, is not implemented yet. At w* = 0 the scores that need a hedged portfolio are read at the smallest grid weight (or, in the case study and the Stress lab, at the preset's own weight when it has one) and say so.
+Every candidate is judged at its CAGR-maximizing weight w* on its grid (section 6.6). A haven that cuts drawdowns enough to meet the cap is therefore not forced to a larger weight than one that cannot. The book's comparison rule, sizing every haven to the same 5th-percentile 25-year CAGR, is not implemented yet. At w* = 0 the scores that need a hedged portfolio are read at the smallest grid weight (or, in the case study, at the preset's own weight) and say so.
 
 ### 8.3 Verdict tiers
 
@@ -626,7 +625,7 @@ The same option P&L can be quoted on three bases. Only the first is the objectiv
 
 1. **Portfolio points**: hedged minus unhedged portfolio return or CAGR. Every headline uses it.
 2. **Sleeve capital**: the sleeve's own CAGR (the critic's view) and the calm-year bleed per unit of option notional (`bleed_notional`).
-3. **Premium**: option P&L, net of T-bill interest on the sleeve, per dollar of premium (`catalog.return_on_premium`), shown only next to its base. It is n/a when the portfolio refills the sleeve between two purchases while it holds options, because the options that refill buys at their market value are not in the premium. A small premium base turns modest portfolio effects into very large percentages.
+3. **Premium**: net option P&L per dollar of premium (`catalog.return_on_premium`), shown only next to its base. A small premium base turns modest portfolio effects into very large percentages.
 
 ### 8.6 Other scores
 
@@ -634,9 +633,9 @@ At w_scores (w*, or the smallest grid weight when w* = 0), in portfolio points: 
 
 ## 9. Case-study summary
 
-[`CASE_STUDY.md`](https://github.com/pgarrett-ai/InsurePort/blob/main/CASE_STUDY.md) runs all 20 candidates on three cores (the S&P 500 TR, a monthly-rebalanced 60/40 of the S&P 500 TR and the 10-year Treasury proxy, and a concentrated five-stock tech sample) from 1990-01-02 to 2026-10-09, with seed 0, a 30% drawdown cap and 2 bp per trade. Under model prices, five of the six model-priced option presets, the TAIL proxy and the real PPUT and CLL index levels have w* = 0 and are not cost-effective on every core: no carved-out weight raised its CAGR. The sixth preset, the *Dao* prototype, adds 8 bp a year to the S&P 500 at 0.10% and 4 bp to the tech core at 0.05%, both fragile: the gain fails without 2020 and on other roll days. On the 60/40 core, trend, gold, VXTH and the real PPUT3M index reach w* = 100%: they beat the 60/40 by replacing it, and their volatility tax rises rather than falls, so that gain is equity-like return, not insurance. At 3.33% on the S&P 500 core the Universa-style sleeve gives up 196 bp of arithmetic return to save 25 bp of volatility tax, a dCAGR of -172 bp, and it beats the unhedged index in 0.56% of rolling 10-year windows. The other positive weights on the S&P 500 core are gold (35%, +35 bp, fragile), trend (65%, +23 bp, not cost-effective because its bootstrap median is negative) and VXTH (10%, +1 bp, fragile).
+[`CASE_STUDY.md`](https://github.com/pgarrett-ai/InsurePort/blob/main/CASE_STUDY.md) runs all 20 candidates on three cores (the S&P 500 TR, a monthly-rebalanced 60/40 of the S&P 500 TR and the 10-year Treasury proxy, and a concentrated five-stock tech sample) from 1990-01-02 to 2026-10-09, with seed 0, a 30% drawdown cap and 2 bp per trade. Under model prices, none of the six model-priced option presets raised any core's CAGR, and neither did the TAIL proxy or the real PPUT and CLL index levels: all have w* = 0 and are not cost-effective on every core. On the 60/40 core, trend, gold, VXTH and the real PPUT3M index reach w* = 100%: they beat the 60/40 by replacing it, and their volatility tax rises rather than falls, so that gain is equity-like return, not insurance. At 3.33% on the S&P 500 core the Universa-style sleeve gives up 196 bp of arithmetic return to save 25 bp of volatility tax, a dCAGR of -172 bp, and it beats the unhedged index in 0.56% of rolling 10-year windows. The only positive weights on the S&P 500 core are gold (35%, +35 bp, fragile), trend (75%, +31 bp, not cost-effective because its bootstrap median is negative) and VXTH (10%, +1 bp, fragile).
 
-The critics' tests mostly point the same way on this pricer: on the S&P 500 core five of the six option presets trail the drawdown-matched T-bill mix at the weight held, while the *Dao* preset (+60 bp at 0.10%), Treasuries, gold, trend and the real CLL, VXTH and PPUT3M indices beat it. On the tech core five of the six presets beat it. Financed on top of a fully invested core, the protective put and the collar turn positive (+40 and +48 bp at 30%) with deeper drawdowns, and the premium sleeves gain nothing from the leverage. The cartoons reproduce Universa's Part One within 1 bp, but the priced sleeves do not pay like the cartoon: in estimated mode even a small position in the Universa-style sleeve needs crashes in 35.19% of years to break even. The far out-of-the-money results are the least certain: the *Dao* preset's dCAGR at 0.50% runs from -331 to +498 bp across one-at-a-time pricing assumptions, and the roll calendar alone moves its 8 bp gain at 0.10% to anywhere from -85 to +24 bp. These verdicts hold under model prices, and the model's far wing is what decides them.
+The critics' tests point the same way on this pricer: no option preset beats the drawdown-matched T-bill mix on the S&P 500 core, while Treasuries, gold and trend do. Financed on top of a fully invested core, the protective put and the collar turn positive (+40 and +48 bp at 30%) with deeper drawdowns, and the premium sleeves stay at w* = 0. The cartoons reproduce Universa's Part One within 1 bp, but the priced sleeves do not pay like the cartoon: in estimated mode the Universa-style sleeve needs crashes in 35.19% of years to break even. The far out-of-the-money results are the least certain: the *Dao* preset's dCAGR runs from -331 to +498 bp across one-at-a-time pricing assumptions, and the roll calendar alone spreads it over 372 bp. The verdict is "not cost-effective under model prices", and the model's far wing is what decides it.
 
 ## 10. Limitations and disclosures
 
