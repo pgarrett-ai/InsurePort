@@ -17,7 +17,7 @@ Experiments:
    every candidate sits at the origin;
 4. the AQR twins (drawdown-matched cash gap, CAGR-matched divested twin, beats_deleverage) and the critic's
    stand-alone view;
-5. hold more equity: funding "relever" (L = 1 / (1 - w)) vs carve-out for the option sleeves;
+5. hold more equity: funding "relever" (100% core, the sleeve on credit) vs carve-out for the option sleeves;
 6. robustness: rolling 10-year win rate, the block bootstrap's p_beat at 5 / 10 / 20 years, decades, the
    roll-offset sweep {0, 5, 10, 15} and the book bootstrap (joint / reshuffle / no-crash) for the insurance
    archetype, the book's insurance cartoon on the 1928-latest annual table as a reference row;
@@ -244,8 +244,8 @@ def aqr_table(rows: dict) -> pd.DataFrame:
 
 
 def relever_table(carve: dict, relever: dict) -> pd.DataFrame:
-    """Experiment 5: for every (core, candidate) of `relever`, its carve-out row and its relever row (the core
-    levered to 1 / (1 - w), financed at rf + 50 bp) side by side."""
+    """Experiment 5: for every (core, candidate) of `relever`, its carve-out row and its relever row (100% core,
+    the sleeve bought with a loan at rf + 50 bp) side by side."""
     cols = ["funding", "w_star", "gross_exposure", "cagr_star", "d_cagr_bp", "maxdd_star",
             "w_twin", "d_cagr_vs_dd_matched_cash_bp", "beats_deleverage", "verdict"]
     return _pick({(k, f): r for k in relever for f, r in (("carve_out", carve[k]), ("relever", relever[k]))}, cols)
@@ -617,15 +617,15 @@ def main() -> None:
     # 5. hold more equity
     opts = {k: c for k, c in CANDIDATES.items() if c.kind == "option"}
     lev = evaluate_all(cores, mkt, px, opts, funding="relever")
-    table("t05_relever", "hold more equity: relever (L = 1 / (1 - w)) vs carve-out, option sleeves",
-          relever_table(rows, lev), "relever: the core levered to 1 / (1 - w) at rf + 50 bp, so the core stays 100% "
-                                    "and the sleeve is financed on top (the overlays prot_put and collar hold the core "
+    table("t05_relever", "hold more equity: relever (the sleeve bought on credit) vs carve-out, option sleeves",
+          relever_table(rows, lev), "relever: 100% in the core at every rebalance and the sleeve on top, bought with a "
+                                    "loan of w at rf + 50 bp (the overlays prot_put and collar hold the core "
                                     "themselves: 1 + w of equity); grid weights above 1/3 dropped.")
     for key in opts:
         r = lev["spx", key]
         fig = charts.frontier_chart(r["_table"], DD_CAP, r["_cash"], r["w_star"])
         fig.update_layout(title=f"{CANDIDATES[key].name}, relever funding on the S&P 500 TR core: CAGR and max "
-                                "drawdown by sleeve weight (the core levered to 1 / (1 - w))")
+                                "drawdown by sleeve weight (the sleeve bought on credit)")
         figs.append(save(fig, f"cs_05_relever_spx_{key}", scale=1.0))
 
     # 6. robustness

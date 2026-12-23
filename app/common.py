@@ -264,11 +264,11 @@ def settings_sidebar(optional: bool = False) -> dict | None:
     tc = sb.number_input("Transaction cost (bp per trade)", 0.0, 100.0, DEFAULTS["tc"] * 1e4, 0.5,
                          key="set_tc", **KEEP) / 1e4
     leverage = sb.toggle("Allow leverage", value=DEFAULTS["leverage"], key="set_leverage", **KEEP,
-                         help="Unlocks relever funding (equity kept at 100%, the sleeve financed at rf + 50 bp) and the "
-                              "'hold more equity' lines (1.25x, 1.5x) on Diagnostics.")
+                         help="Unlocks relever funding (the core back to 100% at each rebalance, the sleeve bought on "
+                              "credit at rf + 50 bp) and the 'hold more equity' lines (1.25x, 1.5x) on Diagnostics.")
     funding = sb.radio("Funding", FUNDING, FUNDING.index(DEFAULTS["funding"]), key="set_funding", **KEEP,
                        disabled=not leverage, horizontal=True,
-                       help="carve_out: (1 - w) core + w sleeve; relever: the core levered to 1 / (1 - w).")
+                       help="carve_out: (1 - w) core + w sleeve; relever: 100% core + w sleeve, bought on credit.")
     with sb.expander("Pricing assumptions"):
         m = st.number_input("SKEW multiplier m", 0.0, 3.0, float(DEFAULTS["m"]), 0.05, key="set_m", **KEEP,
                             help="Scales how much more a put costs the further it is out of the money. 0 = no wing "

@@ -37,7 +37,8 @@ class Policy:
 
 
 def simulate(
-    core: pd.Series, sleeve: pd.Series, w: np.ndarray | float, rebalance: pd.DatetimeIndex, policy: Policy = Policy()
+    core: pd.Series, sleeve: pd.Series, w: np.ndarray | float, rebalance: pd.DatetimeIndex, policy: Policy = Policy(),
+    loan: pd.Series | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """NAV of the (1 - w) core / w sleeve portfolio for every w of a 1-D grid (a scalar w is a
     one-point grid), and its trading stats.
@@ -51,6 +52,9 @@ def simulate(
     |s/v - w| > band * w (never at w = 0, whose s stays 0), the cost
     tc_core |(1 - w) v - c| + tc_sleeve |w v - s| comes out of v and the legs reset to
     (1 - w) v, w v. A sleeve return of -1 empties the sleeve until the next rebalance refills it.
+    With `loan` (the daily cost of borrowing) the sleeve is bought on credit instead: the legs reset to
+    v and w v against a debt of w v, which grows by the loan's returns until the next reset (repaying
+    and redrawing it is free), and v = c + s - debt, 0 for good once it is not positive.
 
     Returns (nav, stats): nav is dates x w, its columns labelled by w rounded to 12 decimals
     (np.linspace(0, 1, 21)[6] is labelled 0.3, not 0.30000000000000004); stats, indexed the
@@ -63,16 +67,17 @@ def simulate(
     dates = core.index.intersection(sleeve.index)
     if len(dates) < 2:
         raise ValueError(f"core and sleeve share {len(dates)} dates; need at least 2")
-    rc, rs = (period_returns(x, dates).iloc[:, 0].reindex(dates).to_numpy(float) for x in (core, sleeve))
+    on = [core, sleeve] if loan is None else [core, sleeve, loan]
+    rc, rs, *rl = (period_returns(x, dates).iloc[:, 0].reindex(dates).to_numpy(float) for x in on)
     w = np.atleast_1d(np.asarray(w, dtype=float))
-    wc = 1 - w
+    wc, wl = (1 - w, 0 * w) if loan is None else (np.ones(len(w)), w)
     band_w = np.full(len(w), np.inf) if policy.band is None else policy.band * w
     pos = dates.searchsorted(rebalance)
     due = np.zeros(len(dates), dtype=bool)
     due[pos[pos < len(dates)]] = True
     nav = np.empty((len(dates), len(w)))
     nav[0] = 1.0
-    c, s = wc.copy(), w.copy()
+    c, s, b = wc.copy(), w.copy(), wl.copy()
     flows, costs = np.zeros(len(w)), np.zeros(len(w))
     # ponytail: daily loop; numba if the grid grows
     with np.errstate(divide="ignore", invalid="ignore"):  # v = 0: s/v is NaN and never trips the band
@@ -80,6 +85,10 @@ def simulate(
             c *= 1 + rc[t]
             s *= 1 + rs[t]
             v = c + s
+            if rl:
+                b *= 1 + rl[0][t]
+                v = v - b
+                c, s, b, v = (np.where(v > 0, x, 0.0) for x in (c, s, b, v))
             hit = due[t] | (np.abs(s / v - w) > band_w)
             if hit.any():
                 ds = np.where(hit, w * v - s, 0.0)
@@ -90,6 +99,7 @@ def simulate(
                 v = v - cost
                 c = np.where(hit, wc * v, c)
                 s = np.where(hit, w * v, s)
+                b = np.where(hit, wl * v, b)
             nav[t] = v
     cols = pd.Index(np.round(w, 12), name="w")  # labels only; the engine used the exact w
     years = (dates[-1] - dates[0]).days / 365.25
@@ -104,8 +114,9 @@ def frontier(
     rebalance: pd.DatetimeIndex,
     policy: Policy = Policy(),
     crashes: dict[str, tuple[str, str]] = metrics.CRASHES,
+    loan: pd.Series | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """The frontier table (indexed by w) and the NAV frame of simulate().
+    """The frontier table (indexed by w) and the NAV frame of simulate() (loan: the sleeve bought on credit).
 
     Columns, all from metrics.py on the NAV columns: cagr, ann_vol (of the daily NAV returns),
     arith_mean (mean calendar-year return), vol_tax (vol_tax's tax), max_dd, calmar
@@ -114,7 +125,7 @@ def frontier(
     "crash:<name>" = nav(last date <= end) / nav(first date >= start) - 1 for each crash window
     inside the sample, as metrics.crash_returns computes it.
     """
-    nav, stats = simulate(core, sleeve, w, rebalance, policy)
+    nav, stats = simulate(core, sleeve, w, rebalance, policy, loan)
     annual = metrics.annual_returns(nav)
     g, dd = metrics.cagr(nav), metrics.max_drawdown(nav)
     table = pd.DataFrame(

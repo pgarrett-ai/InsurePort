@@ -131,6 +131,16 @@ def test_wiped_out_sleeve_is_refilled_at_the_next_rebalance():
     assert nav[1.0].iloc[1:].eq(0).all() and stats.notna().all().all()  # a dead w = 1 stays at 0, no NaN stats
 
 
+def test_a_sleeve_on_credit_is_repaid_at_each_rebalance_and_a_ruined_portfolio_stays_at_zero():
+    core, sleeve, loan = _daily([0, 0.1, -0.2, 0.1]), _daily([0, 0.5, 0, 0]), _daily([0, 0.01, 0.01, 0.01])
+    nav, _ = backtest.simulate(core, sleeve, 0.2, core.index[[1]], Policy(None, 0, 0), loan)
+    v1 = 1.1 + 0.2 * 1.5 - 0.2 * 1.01  # then the core is back to v1, the sleeve and the debt to 0.2 v1
+    np.testing.assert_allclose(nav[0.2], [1, v1, v1 * (0.8 + 0.2 - 0.2 * 1.01), v1 * (0.88 + 0.2 - 0.2 * 1.01**2)])
+    # a -90% core and an empty sleeve leave less than the debt: 0 from then on, even with a rebalance and a rally
+    nav, stats = backtest.simulate(_daily([0, -0.9, 0.5, 0.5]), _daily([0, -1, 0.5, 0.5]), 0.2, core.index, loan=loan)
+    assert nav[0.2].tolist() == [1, 0, 0, 0] and np.isfinite(stats.to_numpy()).all()
+
+
 def test_kelly_alternating_sleeve():
     n = 200  # an even number of daily returns after the ignored first row
     core, sleeve = _daily([0.0] * (n + 1)), _daily([0.0] + [1.0, -0.5] * (n // 2))

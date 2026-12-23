@@ -49,7 +49,7 @@ PUT_BASED = ("universa_model", "universa_2023", "dao_ch9", "put_spread", "prot_p
 COARSE = "the weight grid starts too high"  # evaluate's note when w* = 0 only because smaller weights were not tried
 UNIVERSA_LABEL = "self-reported, hypothetical, window-dependent"
 CASH_GRID = np.linspace(0, 1, 41)  # the T-bill frontier behind the AQR twins
-RELEVER_MAX_W = 1 / 3  # relever runs L = 1 / (1 - w) <= 1.5, the design's "hold more equity" range
+RELEVER_MAX_W = 1 / 3  # relever borrows w: L = 1 / (1 - w) <= 1.5, the design's "hold more equity" range
 OFFSETS = (5, 10, 15)  # roll-offset sweep, business days
 SHOCK, SHOCK_VIX = -0.20, (40.0, 55.0, 70.0)  # shock_pnl: the S&P 500 month, every VIX pillar at its end
 CALM_ROWS = 252  # shock_pnl's pre-shock state: the medians of mkt's last year, the same recent market as its spot
@@ -417,14 +417,10 @@ def funded_frontier(
     funding: str, rf: pd.Series,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """The frontier table and NAV frame over the grid under a funding mode, as evaluate runs it: "carve_out" is
-    backtest.frontier ((1 - w) core + w sleeve; crash windows metrics.CRASHES, read at call time); "relever" is
-    one run per w on the core levered to L = 1 / (1 - w) (portfolio.lever, rf + 50 bp), so (1 - w) L = 1 keeps
-    equity at 100% and the sleeve is financed on top."""
-    if funding == "carve_out":
-        return backtest.frontier(core_r, sleeve_r, grid, rebalance, policy, metrics.CRASHES)
-    runs = [backtest.frontier(portfolio.lever(core_r, rf, 1 / (1 - w)), sleeve_r, np.array([w]), rebalance, policy,
-                              metrics.CRASHES) for w in grid]
-    return pd.concat([t for t, _ in runs]), pd.concat([n for _, n in runs], axis=1)
+    backtest.frontier ((1 - w) core + w sleeve; crash windows metrics.CRASHES, read at call time); "relever" keeps
+    100% in the core at every rebalance and buys the sleeve with a loan of w at rf + 50 bp (portfolio.loan_returns)."""
+    loan = None if funding == "carve_out" else portfolio.loan_returns(core_r.index, rf)
+    return backtest.frontier(core_r, sleeve_r, grid, rebalance, policy, metrics.CRASHES, loan)
 
 
 def _sleeve_share(nav_w: pd.Series, sleeve_r: pd.Series, rebalance: pd.DatetimeIndex, w: float) -> pd.Series:
@@ -619,8 +615,8 @@ def evaluate(
     """Every test of one candidate, as one flat dict (rank's row).
 
     The frontier (backtest.frontier, crash windows metrics.CRASHES) on the grid {0} + c.w_grid, funding
-    "carve_out" ((1 - w) core + w sleeve) or "relever" (the core levered to 1 / (1 - w) by
-    portfolio.lever at rf + 50 bp, so equity stays at 100% and the sleeve is financed on top; w <=
+    "carve_out" ((1 - w) core + w sleeve) or "relever" (100% in the core
+    at every rebalance and the sleeve on top, bought with a loan of w at rf + 50 bp: funded_frontier; w <=
     RELEVER_MAX_W, larger grid weights dropped and noted, ValueError when no positive one is left; the
     row is labelled levered with gross_exposure 1 + w*). w_star = best_allocation with no cap (the
     CAGR maximum, Kelly: the one sizing rule for every candidate, addendum section 8); w_cap =
@@ -707,8 +703,8 @@ def evaluate(
     if np.isnan(w_cap):
         notes.append(f"no w meets the {dd_cap:.0%} drawdown cap: w_cap n/a, the AQR twins at w = {w_twin:g}")
     if funding == "relever":
-        notes.append(f"levered: the core at 1 / (1 - w) (100% equity) plus the sleeve (and any equity it holds), "
-                     f"financed at rf + 50 bp; gross exposure {1 + w_star:.3g}x")
+        notes.append(f"levered: 100% in the core plus the sleeve (and any equity it holds), bought with a loan at "
+                     f"rf + 50 bp; gross exposure {1 + w_star:.3g}x")
     if cash_table is None:
         cash_table, _ = backtest.frontier(core_r.loc[start:end], sleeves.tbill_sleeve(mkt).loc[start:end], CASH_GRID,
                                           rebalance, policy, metrics.CRASHES)

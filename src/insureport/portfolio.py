@@ -173,19 +173,24 @@ def core_returns(
     return core.rename("core"), proxied
 
 
+def loan_returns(index: pd.DatetimeIndex, rf: pd.Series, spread: float = 0.005) -> pd.Series:
+    """Daily cost of a loan at the T-bill rate plus `spread` (default 50 bp), accrued like cash_returns on index (rf
+    carried forward onto it). Raises ValueError when rf has no value on or before index's first date."""
+    first = rf.first_valid_index()
+    if first is None or first > index[0]:
+        raise ValueError(f"rf starts {first}, after r's first date {index[0]}")
+    return cash_returns(rf.dropna().reindex(index, method="ffill") + spread)
+
+
 def lever(r: pd.Series, rf: pd.Series, L: float, spread: float = 0.005) -> pd.Series:
     """Levered return r_L = L r - (L - 1)(rf_{t-1} + spread) * calendar days / 360.
 
-    Borrowing costs the T-bill rate plus `spread` (default 50 bp), accrued like cash_returns on
-    r's dates (rf carried forward onto them). L = 1 returns r unchanged. Raises ValueError for
-    L < 1 (deleverage with the T-bill sleeve: cash earns rf, not rf + spread) or when rf has no
-    value on or before r's first date.
+    Exposure is reset to L every day; borrowing costs loan_returns. L = 1 returns r unchanged. Raises
+    ValueError for L < 1 (deleverage with the T-bill sleeve: cash earns rf, not rf + spread) or when rf
+    has no value on or before r's first date.
     """
     if L < 1:
         raise ValueError(f"lever needs L >= 1, got {L}; deleverage with the T-bill sleeve")
     if L == 1:
         return r
-    first = rf.first_valid_index()
-    if first is None or first > r.index[0]:
-        raise ValueError(f"rf starts {first}, after r's first date {r.index[0]}")
-    return L * r - (L - 1) * cash_returns(rf.dropna().reindex(r.index, method="ffill") + spread)
+    return L * r - (L - 1) * loan_returns(r.index, rf, spread)

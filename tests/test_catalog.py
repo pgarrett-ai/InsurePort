@@ -448,9 +448,9 @@ def test_evaluate_relever_is_labelled_and_raises_exposure():
     assert "grid weights above 1/3 dropped (0.5, 1)" in row["notes"]
     assert row["w_star"] > 0 and row["gross_exposure"] == pytest.approx(1 + row["w_star"])
     assert row["_table"].index.max() <= 1 / 3  # L = 1 / (1 - w) <= 1.5
-    # the w = 0.1 column is the core levered to 1 / 0.9 plus 10% of the sleeve: equity stays at 100%
-    lev = catalog.portfolio.lever(core, mkt["rf"], 1 / 0.9)
-    nav, _ = backtest.simulate(lev, _dominant(core), 0.1, catalog.rebalance_calendar(mkt.index, "annual"))
+    # the w = 0.1 column is the core plus 10% of the sleeve, bought on credit
+    nav, _ = backtest.simulate(core, _dominant(core), 0.1, catalog.rebalance_calendar(mkt.index, "annual"),
+                               loan=catalog.portfolio.loan_returns(core.index, mkt["rf"]))
     np.testing.assert_allclose(row["_nav"][0.1], nav[0.1], rtol=1e-12)
     with pytest.raises(ValueError, match="funding"):
         catalog.evaluate(TOY, core, _dominant(core), mkt.index[:0], mkt, funding="overlay")
@@ -467,9 +467,18 @@ def test_funded_frontier_carve_out_and_relever():
     pd.testing.assert_frame_equal(nav, ref_nav)
     table, nav = catalog.funded_frontier(core, sleeve, grid, reb, backtest.Policy(), "relever", mkt["rf"])
     assert table.index.tolist() == [0.0, 0.1, 0.25]
-    np.testing.assert_allclose(nav[0.0], ref_nav[0.0], rtol=1e-12)  # L = 1 at w = 0: the core itself
-    lev, _ = backtest.simulate(catalog.portfolio.lever(core, mkt["rf"], 1 / 0.75), sleeve, 0.25, reb)
-    np.testing.assert_allclose(nav[0.25], lev[0.25], rtol=1e-12)  # the core levered to 1 / (1 - w), per w
+    np.testing.assert_allclose(nav[0.0], ref_nav[0.0], rtol=1e-12)  # no loan at w = 0: the core itself
+    # rebalanced every day it is the core levered to 1 / (1 - w) plus the sleeve; borrowing to hold T-bills costs the
+    # 50 bp spread a year times w on any calendar, whatever the core does in between
+    _, nav = catalog.funded_frontier(core, sleeve, grid, mkt.index, backtest.Policy(None, 0, 0), "relever", mkt["rf"])
+    lev, _ = backtest.simulate(catalog.portfolio.lever(core, mkt["rf"], 1 / 0.75), sleeve, 0.25, mkt.index,
+                               backtest.Policy(None, 0, 0))
+    np.testing.assert_allclose(nav[0.25], lev[0.25], rtol=1e-9)
+    bills = catalog.portfolio.cash_returns(mkt["rf"])
+    for rule in ("annual", "quarterly", "monthly"):
+        t, _ = catalog.funded_frontier(core, bills, grid, catalog.rebalance_calendar(mkt.index, rule),
+                                       backtest.Policy(None, 0, 0), "relever", mkt["rf"])
+        assert t["cagr"].iloc[2] - t["cagr"].iloc[0] == pytest.approx(-0.25 * 0.005, abs=3e-4), rule
 
 
 def test_evaluate_reruns_option_sleeves_for_the_robustness_checks(monkeypatch):
