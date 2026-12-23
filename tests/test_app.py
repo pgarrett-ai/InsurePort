@@ -818,6 +818,7 @@ def test_a_missing_series_is_named_and_its_results_expire(patched, monkeypatch):
     monkeypatch.setattr(common, "market", lambda: MKT)  # it arrives: the old results ask for a new run
     at.run()
     assert not at.exception and any("the market data changed" in i.value for i in at.info)
+    assert at.session_state["picks"] == ["tbills"]  # the same portfolio: the user's own choice stays
 
 
 def test_a_fragile_pass_is_named_under_the_headline(patched, monkeypatch):

@@ -430,7 +430,7 @@ def follow(key: str, default: object) -> None:
     """Give the widget `key` a default that moves with the portfolio and its settings: another portfolio always brings
     its own default, a changed setting only replaces a value still at the old default, so the user's own choice stays.
     Call before the widget, which takes no value."""
-    owner = fingerprint(st.session_state["core_r"])  # the whole history, not the sidebar's window
+    owner = fingerprint(st.session_state["core_r"])[:3]  # the whole history; a market series that arrives is no new one
     owner_was, default_was = st.session_state.get(f"default:{key}", (owner, default))
     if key not in st.session_state or owner_was != owner or (
             default_was != default and st.session_state[key] == default_was):
@@ -471,8 +471,8 @@ def evaluated(core: pd.Series) -> dict:
     dates or another setting since)."""
     ev = st.session_state.get("evaluated")
     if ev and st.session_state.get("evaluated_on") != (fingerprint(core), dict(settings())):
-        st.info("The portfolio, its dates, a sidebar setting or the market data changed since the last Evaluate: run **Evaluate** on "
-                "the Candidates page again for its results.")
+        st.info("The portfolio, its dates, a sidebar setting or the market data changed since the last Evaluate: run "
+                "**Evaluate** on the Candidates page again for its results.")
         return {}
     return ev or {}
 

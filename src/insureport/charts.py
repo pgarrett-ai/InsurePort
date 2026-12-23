@@ -168,7 +168,7 @@ def ce_plane(rows: pd.DataFrame | list[dict]) -> go.Figure:
         customdata=df[["candidate", "verdict"]].to_numpy(), mode="markers+text",
         textposition=["bottom center" if drawn.get(i, v) < v else "top center" for i, v in enumerate(y)],
         cliponaxis=False, marker={"size": 10, "color": SERIES[0]}, name="candidates",
-        hovertemplate="%{customdata[0]}<br>arithmetic cost %{x:+.0f} bp/yr<br>dCAGR %{y:+.0f} bp/yr<br>%{customdata[1]}"
+        hovertemplate="%{customdata[0]}<br>mean annual return %{x:+.0f} bp/yr<br>dCAGR %{y:+.0f} bp/yr<br>%{customdata[1]}"
                       "<extra></extra>"))
     finite = y[np.isfinite(y)]
     lo = min([0.0, *finite]) if len(finite) else 0.0
@@ -178,7 +178,7 @@ def ce_plane(rows: pd.DataFrame | list[dict]) -> go.Figure:
     if np.isfinite(x).any():  # room for the names of the outermost points
         fig.update_xaxes(range=[np.nanmin(x) - 0.12 * span[0], np.nanmax(x) + 0.12 * span[0]])
     return _style(fig, "Cost-effectiveness plane: does the haven raise CAGR?",
-                  "arithmetic cost: change in mean annual return (bp/yr)", "dCAGR, hedged minus unhedged (bp/yr)")
+                  "change in mean annual return (bp/yr; below 0 = arithmetic cost)", "dCAGR, hedged minus unhedged (bp/yr)")
 
 
 def haven_bars(df: pd.DataFrame) -> go.Figure:
