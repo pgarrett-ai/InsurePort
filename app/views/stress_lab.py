@@ -52,7 +52,7 @@ st.caption(f"{row['verdict']}: w* = {w_star:.2%}, dCAGR {row['d_cagr_bp']:+.0f} 
            f"{end:%Y-%m-%d} ({row['years']:.1f} years), {args.funding} funding."
            + ("" if w_star > 0 else f" Held at {held['w_eval']:.2%} it changes growth by {held['d_cagr_bp']:+.0f} bp/yr."))
 if c.model_priced:
-    common.note("model-priced")
+    common.price_note(core, [args])
 common.launch_note(c, start)
 
 # ponytail: every tab but Sensitivity computes on each run (st.tabs renders all of them; the bootstraps and the roll
@@ -142,7 +142,9 @@ with dice_tab:
                    f"w = {w_s:.2%}) per regime; the sample has {full} "
                    f"({', '.join(f'{k}: {v} yr' for k, v in zip(reg['label'], n))}); fill empty regimes by hand. The "
                    "dice see only these means, not how years differ within a regime, so their Kelly weight and verdict can "
-                   "be far from the Frontier tab's, which come from the actual days.")
+                   "be far from the Frontier tab's, which come from the actual days."
+                   + ("" if args.funding == "carve_out" else " Under relever funding the haven column is the core plus "
+                      "the sleeve less its financing, so that mixing it in at w gives the levered portfolio's year."))
         if (haven_j < -1.005).any():
             st.caption(common.BELOW_ALL[args.funding] + " The dice apply it unchanged at every weight.")
         ek = f"dice:estimated:{hash((args, common.fingerprint(core)))}"  # hand edits belong to this backtest only
@@ -189,7 +191,8 @@ with robust_tab:
         else:
             st.caption(f"No rolling {years}-year chart: one window takes {metrics.days_per_year(nav.index) * years:,} "
                        f"daily returns and the sample has {len(nav) - 1:,}.")
-    st.markdown("**Decades** (each from the previous decade's last close)")
+    st.markdown("**Decades** (each from the previous decade's last close; one with less than a year in the sample is "
+                "left out)")
     dec = backtest.subperiods(nav, w_s)
     names = {"cagr_0": "unhedged CAGR", "cagr_w": f"CAGR at w = {w_s:.2%}", "d_cagr": "dCAGR (bp/yr)"}
     st.dataframe(dec.set_axis([f"{y}s" for y in dec.index]).rename(columns=names)

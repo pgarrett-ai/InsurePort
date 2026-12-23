@@ -436,6 +436,20 @@ def note(text: str) -> None:
     st.caption("Provenance: " + PROVENANCE.get(text, text))
 
 
+def price_note(core: pd.Series, runs: list[EvalArgs]) -> None:
+    """note() on the option prices behind these option havens' runs: the model's or, with a chain file, on what share
+    of the days its quotes priced every option held."""
+    if not any(a.chain_path for a in runs):
+        note("model-priced")
+        return
+    share = []
+    for a in runs:
+        sleeve, _ = sleeve_cached(core, a.params, a.pricing, a.chain_path, a.cover)
+        share.append(f"{candidate_from_tuple(a.params).name} {(sleeve.attrs['fallback_quotes'] == 0).mean():.1%}")
+    note(f"Real quotes from {Path(runs[0].chain_path).name} where it has them. Days on which they priced every "
+         f"option held: {', '.join(share)}. On the other days the model priced at least one option.")
+
+
 def fingerprint(core: pd.Series) -> tuple:
     """The core's first and last date and a content hash: what a stored result was computed on."""
     return core.index[0], core.index[-1], int(pd.util.hash_pandas_object(core).sum())

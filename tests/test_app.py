@@ -663,6 +663,48 @@ def test_candidates_chain_picker_lists_csv_and_zip_files(patched, monkeypatch, t
         "model-priced (VIX / SKEW surface)", "real end-of-day chain: a.csv", "real end-of-day chain: b.ZIP"]
 
 
+def test_a_real_chain_run_says_how_much_of_it_the_model_priced(patched, monkeypatch, tmp_path):
+    (tmp_path / "chains").mkdir()
+    fixture = Path(__file__).parent / "fixtures" / "chains" / "hod_level2.csv"  # one quote date, 2019-01-18
+    (tmp_path / "chains" / "one_day.csv").write_bytes(fixture.read_bytes())
+    monkeypatch.setenv("INSUREPORT_DATA_DIR", str(tmp_path))
+    at = _seeded("candidates").run()
+    at.multiselect(key="picks").set_value(["prot_put", "gold"]).run()
+    at.button(key="evaluate").click().run()
+    assert any("not traded quotes" in c.value for c in at.caption)  # the model alone
+    at.selectbox(key="chain").set_value("one_day.csv").run()
+    at.button(key="evaluate").click().run()
+    assert not at.exception
+    said = [c.value for c in at.caption if c.value.startswith("Provenance: Real quotes from one_day.csv")]
+    a = at.session_state["evaluated"]["prot_put"]["args"]
+    sleeve, _ = common.sleeve_cached(at.session_state["core_r"], a.params, a.pricing, a.chain_path, a.cover)
+    share = (sleeve.attrs["fallback_quotes"] == 0).mean()
+    assert share < 0.1 and len(said) == 1 and f"{CANDIDATES['prot_put'].name} {share:.1%}." in said[0]
+    assert "Gold" not in said[0] and not any("not traded quotes" in c.value for c in at.caption)
+
+
+def test_an_edited_overlay_keeps_one_put_per_unit_of_coverage(patched):
+    at = _seeded("candidates").run()
+    at.multiselect(key="picks").set_value(["prot_put", "collar", "universa_model"]).run()
+    presets = {k: common.candidate_from_tuple(common.eval_args(c, common.DEFAULTS, 1.0).params).spec
+               for k, c in CANDIDATES.items() if c.spec}
+    for key, i, months in (("prot_put", 0, 3), ("collar", 0, 1), ("universa_model", 0, 2)):
+        at.number_input(key=f"{key}:tenor{i}").set_value(months + (key == "universa_model"))
+        at.number_input(key=f"{key}:hold{i}").set_value(months)
+    at.run()
+    at.button(key="evaluate").click().run()
+    assert not at.exception
+    ev, core = at.session_state["evaluated"], at.session_state["core_r"]
+    for key in ("prot_put", "collar"):  # quarterly puts held to expiry, and the collar's put made monthly
+        a = ev[key]["args"]
+        sleeve, _ = common.sleeve_cached(core, a.params, a.pricing, a.chain_path, a.cover)
+        held = sleeve.attrs["coverage"] / a.cover
+        held = held[held.cumsum() > 0]  # from the first roll on
+        assert len(held) > 400 and held.between(0.7, 1.4).all(), key  # one tranche, drifting from the stock
+    ladder = common.candidate_from_tuple(ev["universa_model"]["args"].params).spec.legs[0]
+    assert ladder.every_months == presets["universa_model"].legs[0].every_months  # a premium ladder is the preset's
+
+
 def test_stress_lab_tabs_render(patched):
     at = _seeded("stress_lab").run()
     assert not at.exception
@@ -715,6 +757,19 @@ def test_stress_lab_tabs_render(patched):
     at.session_state["core_r"] = at.session_state["core_r"].loc["2019-01-01":]
     at.run()
     assert not at.exception and _charts(at.tabs[4]) == 0
+
+
+def test_estimated_dice_say_when_the_haven_column_holds_the_core(patched):
+    at = _seeded("stress_lab")
+    at.session_state["stress_candidate"] = "tbills"
+    for funding, said in (("carve_out", False), ("relever", True)):
+        at.session_state["settings"] = dict(common.DEFAULTS, leverage=True, funding=funding)
+        at.session_state["dice_mode"] = "estimated"
+        at.run()
+        assert not at.exception
+        core, haven = at.tabs[2].dataframe[0].value[["core", "haven"]].to_numpy(float)[-1]
+        assert (haven > 0.5 * core) == said  # 2019: T-bills alone, or on top of the core they were borrowed for
+        assert any("the haven column is the core plus" in c.value for c in at.tabs[2].caption) == said
 
 
 @pytest.mark.parametrize("p0", [np.nan, 0.9], ids=["cleared", "sums past 100%"])

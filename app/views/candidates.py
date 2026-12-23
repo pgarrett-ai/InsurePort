@@ -73,7 +73,9 @@ def edit(c: Candidate, s: dict, beta_down: float) -> tuple[Candidate, float]:
         tenor = col[1].number_input("Tenor (months)", 1, 24, L.tenor_months, key=f"{c.key}:tenor{i}", **common.KEEP)
         hold = col[2].number_input("Hold (months)", 1, 24, L.hold_months or L.tenor_months, key=f"{c.key}:hold{i}",
                                    **common.KEEP)
-        legs.append(replace(L, otm=otm, tenor_months=int(tenor), hold_months=int(hold)))
+        # an overlay buys a leg again when it closes: opening faster would stack the hedge, slower would leave gaps
+        every = int(hold) if c.spec.mode == "overlay" else L.every_months
+        legs.append(replace(L, otm=otm, tenor_months=int(tenor), hold_months=int(hold), every_months=every))
     spec, col = replace(c.spec, legs=tuple(legs)), st.columns(2)
     if spec.mode == "premium":
         frac = col[0].number_input("Premium per roll (% of the budget base)", 0.1, 100.0, spec.premium_frac * 100,
@@ -196,7 +198,7 @@ if ev:
                    "overlays, whose sleeve holds the core, for the TAIL proxy, whose Treasury carry is not option P&L, "
                    "and when a refill falls between two purchases with options held, as a rebalance band makes it do.")
     if table["model_priced"].any():
-        common.note("model-priced")
+        common.price_note(core, [e["args"] for e in ev.values() if e["row"]["model_priced"]])
     for k, c in specs.items():
         common.launch_note(c, ev[k]["row"]["sample_start"])
 
