@@ -106,6 +106,18 @@ def test_drawdown_stats_hand_counts():
     assert metrics.longest_recovery_days(pd.Series([1.0, 1.0, 2.0], pd.date_range("2020-01-01", periods=3))) == 0
 
 
+def test_seven_day_calendar_keeps_weekend_moves():
+    """A crypto-only portfolio has a row every day: its volatility scales by 365 and its beta counts weekends."""
+    days = pd.date_range("2016-01-01", "2019-12-31")
+    r = pd.Series(np.random.default_rng(3).normal(0, 0.02, len(days)), days)
+    assert metrics.ann_vol(r) == pytest.approx(r.std() * np.sqrt(365))
+    level = (1 + r).cumprod()
+    m = level[level.index.dayofweek < 5].pct_change()  # the same asset seen on weekdays only
+    assert metrics.ann_vol(m) == pytest.approx(m.std() * np.sqrt(252))
+    r, m = r.loc["2016-01-05":], m.loc["2016-01-05":]  # a Tuesday: the first row spans one day in both
+    assert metrics.beta(r, m) == pytest.approx(1) and metrics.downside_beta(r, m) == pytest.approx(1)
+
+
 def test_beta_and_downside_beta():
     m = pd.Series(np.random.default_rng(1).normal(0, 0.01, 500), pd.bdate_range("2020-01-01", periods=500))
     assert metrics.beta(2 * m, m) == pytest.approx(2, abs=1e-12)

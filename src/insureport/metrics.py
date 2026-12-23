@@ -46,9 +46,15 @@ def cagr(nav: pd.Series | pd.DataFrame) -> float | pd.Series:
     return (nav.iloc[-1] / nav.iloc[0]) ** (365.25 / days) - 1
 
 
+def days_per_year(index: pd.Index) -> int:
+    """Daily rows in a year: 252, or 365 for a calendar with weekend rows (a crypto-only portfolio)."""
+    # ponytail: foreign exchanges run 240-260 days a year; count rows per calendar year if that ever matters
+    return 365 if isinstance(index, pd.DatetimeIndex) and (index.dayofweek >= 5).any() else 252
+
+
 def ann_vol(r: pd.Series) -> float:
-    """std(daily returns, ddof 1) * sqrt(252)."""
-    return r.std() * np.sqrt(252)
+    """std(daily returns, ddof 1) * sqrt(days_per_year)."""
+    return r.std() * np.sqrt(days_per_year(r.index))
 
 
 def annual_returns(nav: pd.Series | pd.DataFrame) -> pd.Series | pd.DataFrame:
@@ -146,16 +152,29 @@ def crash_returns(
     return pd.DataFrame.from_dict(rows, orient="index", columns=["start", "end", "ret", "bench_ret"])
 
 
+def _aligned(r: pd.Series, m: pd.Series) -> tuple[np.ndarray, np.ndarray]:
+    """r and m on the dates both have; between those, a return on a date only one has (a crypto weekend) compounds
+    into the next common date, as in backtest.simulate."""
+    r, m = r.dropna(), m.dropna()
+    dates = r.index.intersection(m.index)
+    return tuple(((1 + x).groupby(dates.searchsorted(x.index)).prod() - 1).to_numpy(float)
+                 for x in ((s[(s.index >= dates.min()) & (s.index <= dates.max())]) for s in (r, m)))
+
+
+def _slope(y: np.ndarray, x: np.ndarray) -> float:
+    c = np.cov(y, x)
+    return float(c[0, 1] / c[1, 1])
+
+
 def beta(r: pd.Series, m: pd.Series) -> float:
     """OLS slope cov(r, m) / var(m) of daily returns, on the dates both have."""
-    both = pd.concat([r, m], axis=1, join="inner").dropna()
-    c = np.cov(both.iloc[:, 0], both.iloc[:, 1])
-    return float(c[0, 1] / c[1, 1])
+    return _slope(*_aligned(r, m))
 
 
 def downside_beta(r: pd.Series, m: pd.Series) -> float:
     """OLS slope of r on m using only the days where m < 0."""
-    return beta(r, m[m < 0])
+    y, x = _aligned(r, m)
+    return _slope(y[x < 0], x[x < 0])
 
 
 def concentration(weights: dict[str, float]) -> dict:

@@ -7,11 +7,11 @@ starts 2017-06-01 so the window's first rows have real values, not start-of-data
 
 from pathlib import Path
 
-from insureport.data import load_market
+from insureport.data import COLUMNS, load_market
 
 OUT = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "market_2018_2019.csv"
 
-m = load_market("2017-06-01").loc["2018-01-01":"2019-12-31"].round(6)
+m = load_market("2017-06-01").loc["2018-01-01":"2019-12-31", COLUMNS].round(6)
 # every series exists in 2018-2019, so a NaN means a fail-soft fetch failed: don't write it
 if m.isna().any().any():
     raise SystemExit(f"NaN in panel, not writing fixture: {m.attrs['warnings']}")

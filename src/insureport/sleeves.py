@@ -150,7 +150,8 @@ def _check(spec: OptionSpec) -> None:
             raise ValueError(f"{L}: need strike_rule continuous / floor / ceil, ref close / open and grid > 0")
         held = math.ceil((L.hold_months or L.tenor_months) / spec.roll_every_months) * spec.roll_every_months
         if held > L.tenor_months:
-            raise ValueError(f"{L}: closed at the roll {held} months out, after its {L.tenor_months}-month expiry")
+            raise ValueError(f"the {'put' if L.cp == 'P' else 'call'} leg is held {held} months but expires after "
+                             f"{L.tenor_months}: shorten the hold or lengthen the tenor")
 
 
 def _snap(K: float, rule: str, grid: float) -> float:
@@ -446,7 +447,10 @@ def option_sleeve(
     for g in legs:
         due.setdefault(g["open"], []).append(g)
 
-    r_und = mkt["spxtr"].ffill().pct_change() if underlying is None else underlying.reindex(mkt.index)
+    if underlying is None:
+        r_und = mkt["spxtr"].ffill().pct_change()
+    else:  # through its level: a return off the panel's dates (a crypto weekend) compounds into the next one
+        r_und = (1 + underlying.fillna(0.0)).cumprod().reindex(mkt.index, method="ffill").pct_change()
     g_und = 1 + r_und.fillna(0.0).to_numpy(float)
     r_cash = cash_returns(mkt["rf"].ffill().fillna(0.0)) if carry is None else carry.reindex(mkt.index).fillna(0.0)
     g_cash = 1 + r_cash.to_numpy(float)
@@ -609,20 +613,23 @@ def bond_proxy(yield_pct: pd.Series, maturity_years: float = 10.0) -> pd.Series:
     return out
 
 
-def tsmom_sleeve(spxtr: pd.Series, rf: pd.Series, lookback: int = 252) -> pd.Series:
+def tsmom_sleeve(spxtr: pd.Series, rf: pd.Series, lookback: int = 252, excess: pd.Series | None = None) -> pd.Series:
     """S&P 500 time-series momentum, long/flat, rebalanced monthly.
 
     At each month end (last index date of a month) the signal is the trailing `lookback`-row
     excess return TR_t / TR_{t-L} - cash_t / cash_{t-L}, cash = cumulative T-bill
     (1 + rf_daily); position for the next month = 1 if positive, else 0 (also 0 before the
-    first full lookback). Daily return = rf_daily + pos (r_spx - rf_daily), rf_daily =
+    first full lookback). `excess` passes that signal in when it was computed on a longer history than
+    spxtr's (data.load_market's mom12). Daily return = rf_daily + pos (r_spx - rf_daily), rf_daily =
     rf_{t-1} days / 360, r_spx = TR pct change (first row 0).
     """
     # ponytail: long/flat; add short leg if trend results hinge on it
     tr = spxtr.ffill()
     rfd = cash_returns(rf.reindex(tr.index).ffill()).fillna(0.0)
-    cash = (1 + rfd).cumprod()
-    excess = tr / tr.shift(lookback) - cash / cash.shift(lookback)
+    if excess is None:
+        cash = (1 + rfd).cumprod()
+        excess = tr / tr.shift(lookback) - cash / cash.shift(lookback)
     month_end = ~tr.index.to_period("M").duplicated(keep="last")
+    month_end[:1] = True  # a warm `excess` sets the first part-month too; computed here it is NaN there, so flat
     pos = (excess > 0).astype(float).where(month_end).ffill().shift(1).fillna(0.0)
     return rfd + pos * (tr.pct_change().fillna(0.0) - rfd)
