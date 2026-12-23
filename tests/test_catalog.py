@@ -94,6 +94,7 @@ def test_candidates_are_well_formed():
     d = CANDIDATES["dao_ch9"]
     assert (d.spec.legs[0].otm, d.spec.legs[0].delta, d.spec.legs[0].tenor_months, d.spec.legs[0].hold_months) == (
         None, -0.005, 2, 1) and (d.spec.premium_frac, d.rebalance) == (1.0, "events")
+    assert min(d.w_grid) == 0.0005 and {0.001, 0.0025, catalog.PRESET_W["dao_ch9"]} <= set(d.w_grid)  # its best is 0.1%
     assert CANDIDATES["gold"].archetype == "insurance" and CANDIDATES["tbills"].archetype == "store_of_value"
     assert CANDIDATES["trend"].archetype == "alpha" and CANDIDATES["sixty_forty"].w_grid == (0.4,)
     with pytest.raises(ValueError, match="kind"):
@@ -386,6 +387,24 @@ def test_evaluate_cash_sleeve_is_not_cost_effective():
     assert row["w_cap"] == 0 and row["w_twin"] == 0.05  # the core meets the cap: no twin at 0%, which is the core itself
     assert np.isnan(row["p_beat_10y"]) and np.isnan(row["rolling10_win_rate"])  # nothing tested at w* = 0: n/a
     assert "smallest grid weight" in row["notes"] and row["calm_year_bleed"] < 0  # scored at w = 0.05
+
+
+def test_a_best_weight_below_the_grid_is_noted():
+    # a haven that pays 60% in the one crash month in 24 and loses 4% in the others: good for growth at 1%, not at 40%
+    mkt, core = _history()
+    idx = core.index
+    month = idx.to_period("M")
+    last = pd.Series(idx, index=idx).groupby(month).transform("max") == idx
+    crash = pd.Series((month.year * 12 + month.month) % 24 == 0, index=idx)
+    core = pd.Series(0.0, idx).mask(last, 0.012).mask(last & crash, -0.20)
+    haven = pd.Series(0.0, idx).mask(last, -0.04).mask(last & crash, 1.2)
+    cal = catalog.rebalance_calendar(idx, "monthly")
+    near = catalog.evaluate(replace(TOY, w_grid=(0.01, 0.9)), core, haven, cal, mkt, bootstrap_paths=200)
+    far = catalog.evaluate(replace(TOY, w_grid=(0.9,)), core, haven, cal, mkt, bootstrap_paths=200)
+    assert near["w_star"] == 0.01 and catalog.COARSE not in near["notes"]
+    assert far["w_star"] == 0 and f"{catalog.COARSE}: w = 0.09 raises CAGR" in far["notes"]
+    bad = catalog.evaluate(replace(TOY, w_grid=(0.9,)), core, haven - 0.02 * last, cal, mkt, bootstrap_paths=200)
+    assert bad["w_star"] == 0 and catalog.COARSE not in bad["notes"]  # no weight helps: nothing to note
 
 
 def test_a_rejected_put_sleeve_is_compared_with_less_equity_at_its_own_weight():
@@ -767,9 +786,12 @@ def test_shock_pnl_at_the_addendum_calm_day():
 
 
 def test_shock_pnl_follows_the_shifted_rolls():
-    c, w = CANDIDATES["universa_model"], catalog.W_UNIVERSA
-    base, later = catalog.shock_pnl(c, MKT, w), catalog.shock_pnl(c, MKT, w, pricing_kw={"offset_bdays": 5})
-    assert later == pytest.approx(base, abs=0.003)  # still one roll to the next; mid-month it was points lower
+    w = catalog.W_UNIVERSA
+    for key in ("universa_model", "universa_2023"):  # a quarter-end harvest in the shock month took points off the second
+        base = catalog.shock_pnl(CANDIDATES[key], MKT, w)
+        for k in (5, 15):  # still one roll to the next
+            later = catalog.shock_pnl(CANDIDATES[key], MKT, w, pricing_kw={"offset_bdays": k})
+            assert later == pytest.approx(base, abs=0.004), (key, k)
 
 
 def test_shock_pnl_of_the_universa_preset():

@@ -30,8 +30,9 @@ Experiments:
 9. validation: replicate.validate (PPUT / PPUT3M / CLL) with the replica charts, and the Universa known-answer
    checks (self-reported, informational);
 10. crisis windows: the two option presets hedged vs unhedged vs 60/40.
-Post-processing experiments (6, 7, 8, 10) read each candidate at w_eval: w* when it is positive, else the
-preset's own weight (catalog.PRESET_W: 3.33% Universa, 0.5% Dao), else evaluate's w_scores (the smallest grid
+Experiments 8 and 10 hold the two published strategies at their own weight (catalog.PRESET_W: 3.33% Universa, 0.5%
+Dao). Post-processing experiments 6 and 7 read each candidate at w_eval: w* when it is positive, else the
+preset's own weight, else evaluate's w_scores (the smallest grid
 weight): at w* = 0 every hedged-minus-unhedged statistic is 0 by construction.
 
 The table builders are plain functions of the panel, the haven prices and the cores (tests/test_case_study.py
@@ -589,7 +590,10 @@ def main() -> None:
           "w* = the CAGR-maximizing sleeve weight (no cap); dCAGR = CAGR at w* minus the core's; the verdict is "
           "catalog.evaluate's.")
     table("t02_candidates", "candidates and their sample windows", candidate_table(rows))
-    table("t03_frontiers", "frontiers at w* (and w_cap under the 30% drawdown cap)", frontier)
+    coarse = [f"{key} on {core}" for (core, key), r in rows.items() if catalog.COARSE in r["notes"]]
+    table("t03_frontiers", "frontiers at w* (and w_cap under the 30% drawdown cap)", frontier,
+          "Every w* of 0 was checked at a tenth of the candidate's smallest grid weight too. CAGR rises there for: "
+          f"{', '.join(coarse) or 'none'}.")
     table("t03b_sleeve_scores", "sleeve scores at w_scores (w*, or the smallest grid weight), portfolio points",
           sleeve_score_table(rows))
     ce = ce_table(rows)
@@ -669,8 +673,7 @@ def main() -> None:
 
     # 8. pricing sensitivity
     for key in PRESETS:
-        r = rows["spx", key]
-        w = w_eval(r)
+        r, w = rows["spx", key], catalog.PRESET_W[key]
         sens = sensitivity_table(CANDIDATES[key], cores["spx"], mkt, px, r["_beta"], w)
         table(f"t08_sensitivity_{key}", f"{key} on the S&P 500 TR core: w* and dCAGR at w = {w:.2%} by pricing "
               "assumption", sens, f"base: m {pricing.SKEW_MULT:g}, nu 1, h {catalog.H_DEFAULT:g}, z_cap "
@@ -697,8 +700,8 @@ def main() -> None:
     # 10. crisis windows
     sc_navs = {"S&P 500 TR (unhedged)": rows["spx", PRESETS[0]]["_nav"][0.0], "60/40": navs[CORES["6040"]]}
     for key in PRESETS:
-        r = rows["spx", key]
-        sc_navs[f"{key} at {w_eval(r):.2%}"] = r["_nav"][w_eval(r)]
+        w = catalog.PRESET_W[key]
+        sc_navs[f"{key} at {w:.2%}"] = rows["spx", key]["_nav"][w]
     sc = scenario_table(sc_navs)
     table("t10_scenarios", "crisis windows: hedged vs unhedged vs 60/40 (S&P 500 TR core)", sc)
     figs.append(save(bars(sc.set_index("window")[list(sc_navs)], "Crisis windows: the option presets on the S&P 500 "

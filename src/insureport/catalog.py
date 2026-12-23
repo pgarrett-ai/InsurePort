@@ -46,6 +46,7 @@ PRESET_W = {"universa_model": W_UNIVERSA, "universa_2023": 0.02, "dao_ch9": 0.00
 # havens built from index puts (the spread and the collars also sell an option): synthetic, Cboe index or ETF
 PUT_BASED = ("universa_model", "universa_2023", "dao_ch9", "put_spread", "prot_put", "collar", "pput_idx",
              "pput3m_idx", "cll_idx", "tail", "tail_proxy")
+COARSE = "the weight grid starts too high"  # evaluate's note when w* = 0 only because smaller weights were not tried
 UNIVERSA_LABEL = "self-reported, hypothetical, window-dependent"
 CASH_GRID = np.linspace(0, 1, 41)  # the T-bill frontier behind the AQR twins
 RELEVER_MAX_W = 1 / 3  # relever runs L = 1 / (1 - w) <= 1.5, the design's "hold more equity" range
@@ -152,7 +153,8 @@ CANDIDATES: dict[str, Candidate] = {c.key: c for c in (
         # 0.70 fallback is not wired: strike_for_delta brackets |delta| 0.005 at any vol and fails only on NaN
         # inputs, and rolls skip rows without usable inputs
         OptionSpec((Leg("P", delta=-0.005, tenor_months=2, hold_months=1),)),
-        w_grid=tuple(np.round(np.arange(1, 9) * 0.0025, 4).tolist()), model_priced=True,
+        # fine steps first: a sleeve that spends itself every month costs 12 x w a year, so its best weight is under 0.25%
+        w_grid=tuple(np.round([*np.arange(1, 5) * 0.0005, *np.arange(1, 9) * 0.0025], 4).tolist()), model_priced=True,
         note="The Dao of Capital ch. 9 prototype (addendum section 3 alternatives; dao-of-capital-taleb design 5): "
              "99.5/0.5, 0.5% of NAV a month gross on 2-month SPX puts at |delta| 0.005, each sold a month later, the "
              "split reset at every monthly roll, no leverage. The delta strike rests on the model's far wing, which "
@@ -519,7 +521,7 @@ def shock_pnl(
     rows (today's calm market, as S is: a whole-history median mixes 1990s SKEW, near 120, with today's
     spot, and the far wing's price, hence the notional the budget buys, moves several-fold with SKEW);
     between its last two rolls (March / April 2002 for month-start rolls: a steady-state ladder by then,
-    two months clear of the year-end anchor's harvest; anchors as build_sleeve sets them) S falls
+    clear of the year-end anchor's harvest; anchors as build_sleeve sets them, less any inside the shock) S falls
     geometrically to (1 + SHOCK) S and every pillar moves linearly to the SHOCK_VIX value. An overlay
     holds that index (its spec's coverage); the TAIL proxy's cash earns T-bills. Pricing as build_sleeve
     (h = H_DEFAULT unless pricing_kw). Raises ValueError when c has no spec.
@@ -533,6 +535,9 @@ def shock_pnl(
     i0, i1 = idx.get_indexer(rolls[-2:])
     vols = sleeves._VOLS  # ponytail: private name; renaming it touches test_replicate, outside this slice
     calm = mkt.reindex(columns=[*vols, "skew", "rf", "q"]).iloc[-CALM_ROWS:].median()
+    anchors = _anchors(c, idx)
+    if anchors is not None:  # no harvest inside the shock: where a quarter-end falls in this made-up month means nothing
+        anchors = anchors[(anchors <= idx[i0]) | (anchors > idx[i1])]
     k = np.clip((np.arange(len(idx)) - i0) / (i1 - i0), 0.0, 1.0)  # 0 up to the shock's start, 1 from its end
     S = float(mkt["spx"].dropna().iloc[-1]) * (1 + SHOCK) ** k
     eq = 1 - w if equity is None else equity
@@ -540,7 +545,7 @@ def shock_pnl(
     for v in SHOCK_VIX:
         panel = pd.DataFrame({"spx": S, "spxtr": S, "skew": calm["skew"], "rf": calm["rf"], "q": calm["q"],
                               **{p: calm[p] + (v - calm[p]) * k for p in vols}}, index=idx)
-        df = sleeves.option_sleeve(panel, c.spec, anchors=_anchors(c, idx), **({"h": H_DEFAULT} | (pricing_kw or {})))
+        df = sleeves.option_sleeve(panel, c.spec, anchors=anchors, **({"h": H_DEFAULT} | (pricing_kw or {})))
         month = (1 + df["ret"].iloc[i0 + 1 : i1 + 1]).prod() - 1  # from the roll's NAV_post (a restart's unit capital)
         out[v] = float(eq * SHOCK + w * month)
     return out
@@ -694,6 +699,10 @@ def evaluate(
     w_s = w_star if w_star > 0 or positive.empty else float(positive.min())
     if w_s != w_star:
         notes.append(f"w* = 0: sleeve scores at w = {w_s:g}, the smallest grid weight")
+        # CAGR is concave in w: if a tenth of the first step gains nothing, no smaller weight gains 1 bp
+        near = funded_frontier(core_r, sleeve_r, np.array([0.0, w_s / 10]), rebalance, policy, funding, mkt["rf"])[0]["cagr"]
+        if (gain := (near.iloc[1] - near.iloc[0]) * 1e4) > 0.1:
+            notes.append(f"{COARSE}: w = {w_s / 10:g} raises CAGR by {gain:.1f} bp/yr")
     w_twin = w_cap if w_cap > 0 else w_eval({"candidate": c.key, "w_star": w_star, "w_scores": w_s, "_nav": nav})
     if np.isnan(w_cap):
         notes.append(f"no w meets the {dd_cap:.0%} drawdown cap: w_cap n/a, the AQR twins at w = {w_twin:g}")
