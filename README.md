@@ -80,7 +80,7 @@ python scripts/case_study.py        # CASE_STUDY.md's tables and figures: figure
 pytest -q
 ```
 
-417 tests, offline by construction. `tests/conftest.py` sets `INSUREPORT_OFFLINE=1`, which makes both network seams in `src/insureport/data.py` raise, and points the cache at a temporary directory. I/O is monkeypatched, the market tests run on a committed 2018-2019 fixture panel, and each Streamlit page has a smoke test through `streamlit.testing`. The suite runs in about a minute.
+419 tests, offline by construction. `tests/conftest.py` sets `INSUREPORT_OFFLINE=1`, which makes both network seams in `src/insureport/data.py` raise, and points the cache at a temporary directory. I/O is monkeypatched, the market tests run on a committed 2018-2019 fixture panel, and each Streamlit page has a smoke test through `streamlit.testing`. The suite runs in about a minute.
 
 ## Data sources and coverage
 
