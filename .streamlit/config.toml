@@ -1,11 +1,35 @@
 [server]
 maxUploadSize = 1
 
+[client]
+toolbarMode = "minimal"
+
+# The rest of the look (function bar, quote line, info buttons) is app/terminal.css; the charts' colours are
+# charts.use_terminal_colours. "monospace" is Source Code Pro, which ships with Streamlit.
 [theme]
 base = "dark"
-primaryColor = "#2a78d6"
-backgroundColor = "#0f1b2a"
-secondaryBackgroundColor = "#1a2a3d"
-textColor = "#e6ebf1"
-headingFont = "serif"
-headingFontSizes = ["2.4rem", "1.6rem", "1.25rem", "1.1rem", "1rem", "0.9rem"]
+primaryColor = "#ffa028"
+backgroundColor = "#000000"
+secondaryBackgroundColor = "#1b232d"
+textColor = "#e6e6e6"
+linkColor = "#7ab8ff"
+greenTextColor = "#3fcb7e"
+redTextColor = "#ff5a52"
+orangeTextColor = "#ffa028"
+borderColor = "#3a4552"
+showWidgetBorder = true
+showSidebarBorder = true
+baseRadius = "none"
+font = "monospace"
+baseFontSize = 14
+headingFont = "monospace"
+headingFontSizes = ["1.55rem", "1.2rem", "1.1rem", "1rem", "1rem", "1rem"]
+headingFontWeights = [600, 600, 600, 600, 600, 600]
+metricValueFontSize = "1.45rem"
+metricValueFontWeight = 500
+dataframeHeaderBackgroundColor = "#1b232d"
+dataframeHeaderTextColor = "#ffa028"
+
+[theme.sidebar]
+backgroundColor = "#000000"
+secondaryBackgroundColor = "#1b232d"

@@ -46,8 +46,8 @@ PRESET_W = {"universa_model": W_UNIVERSA, "universa_2023": 0.02, "dao_ch9": 0.00
 # havens built from index puts (the spread and the collars also sell an option): synthetic, Cboe index or ETF
 PUT_BASED = ("universa_model", "universa_2023", "dao_ch9", "put_spread", "prot_put", "collar", "pput_idx",
              "pput3m_idx", "cll_idx", "tail", "tail_proxy")
-COARSE = "the weight grid starts too high"  # evaluate's note when w* = 0 only because smaller weights were not tried
-REPLACES = "a weight of 100% replaces the portfolio: two portfolios compared, not insurance for this one"  # w* = 1
+COARSE = "the smallest weight tested is too large"  # evaluate's note when w* = 0 only because smaller weights were not tried
+REPLACES = "100% weight replaces the portfolio"  # w* = 1
 UNIVERSA_LABEL = "self-reported, hypothetical, window-dependent"
 CASH_GRID = np.linspace(0, 1, 41)  # the T-bill frontier behind the AQR twins
 RELEVER_MAX_W = 1 / 3  # relever borrows w: L = 1 / (1 - w) <= 1.5, the design's "hold more equity" range
@@ -132,23 +132,23 @@ CANDIDATES: dict[str, Candidate] = {c.key: c for c in (
     Candidate(
         "universa_model", "Universa model 96.67/3.33", "insurance", "option", UNIVERSA_SPEC, w_grid=_FINE,
         rebalance="annual", model_priced=True,
-        note="Addendum section 3 / D2 (universa-practice Q2-Q3; Rule B, dao-of-capital-taleb Q3.4): 96.67% S&P 500 TR "
-             "+ 3.33% T-bill-backed sleeve, rebalanced at year-end; on each month's first trading day a tranche of 30% "
-             "OTM SPX puts on the third monthly expiry (~11 weeks), sold at the roll with <= 35 days left (about 2 "
-             "tranches live); 0.20% of NAV a month gross on the last year-end NAV (6% of the sleeve); the year-end "
-             "rebalance sells the live tranches into T-bills, so the sleeve restarts T-bill-backed; no profit-taking "
-             f"trigger (opt-in monetize_mult); fills at mid -/+ half an 8%-of-mid spread. Universa figures: "
-             f"{UNIVERSA_LABEL}.",
+        # addendum section 3 / D2; universa-practice Q2-Q3; Rule B, dao-of-capital-taleb Q3.4
+        note="96.67% portfolio, 3.33% in a put sleeve that keeps its spare cash in T-bills, reset at year-end. On "
+             "the first trading day of each month it spends 6% of the sleeve (0.20% of the portfolio) on S&P 500 "
+             "puts 30% out of the money with about 11 weeks to run, and sells them with at most 35 days left. No "
+             "profit-taking unless you set it. A reconstruction: Universa's live rules are not public, and its own "
+             f"figures are {UNIVERSA_LABEL}.",
     ),
     Candidate(
-        "universa_2023", "Universa 2023 98/2 (display)", "insurance", "option", UNIVERSA_SPEC, w_grid=(0.02,),
+        "universa_2023", "Universa 2023 98/2", "insurance", "option", UNIVERSA_SPEC, w_grid=(0.02,),
         rebalance="quarterly", model_priced=True,
-        note="Display preset (universa-practice design 1; gap-7-q2 F5): 98/2 rebalanced quarterly with the "
-             "universa_model sleeve; quarterly harvesting is not comparable with the annual 3.33% series. Universa "
-             f"figures: {UNIVERSA_LABEL}.",
+        # universa-practice design 1; gap-7-q2 F5
+        note="The Universa model's put sleeve at 2% of the portfolio, reset every quarter instead of every year, so "
+             "its result does not compare with the 3.33% version. Only this weight is tested. Universa's own "
+             f"figures are {UNIVERSA_LABEL}.",
     ),
     Candidate(
-        "dao_ch9", "Dao of Capital ch. 9 99.5/0.5", "insurance", "option",
+        "dao_ch9", "Deep OTM puts 99.5/0.5", "insurance", "option",
         # ponytail: one brentq per roll (~4 s a 1990-> build, x6 with evaluate's rebuilds); vectorise
         # strike_for_delta over the scheduled opens (sleeves' ponytail) if the app needs it faster. The book's K/S
         # 0.70 fallback is not wired: strike_for_delta brackets |delta| 0.005 at any vol and fails only on NaN
@@ -156,108 +156,115 @@ CANDIDATES: dict[str, Candidate] = {c.key: c for c in (
         OptionSpec((Leg("P", delta=-0.005, tenor_months=2, hold_months=1),)),
         # fine steps first: a sleeve that spends itself every month costs 12 x w a year, so its best weight is under 0.25%
         w_grid=tuple(np.round([*np.arange(1, 5) * 0.0005, *np.arange(1, 9) * 0.0025], 4).tolist()), model_priced=True,
-        note="The Dao of Capital ch. 9 prototype (addendum section 3 alternatives; dao-of-capital-taleb design 5): "
-             "99.5/0.5, 0.5% of NAV a month gross on 2-month SPX puts at |delta| 0.005, each sold a month later, the "
-             "split reset at every monthly roll, no leverage. The delta strike rests on the model's far wing, which "
-             "PPUT does not validate (K/S about 0.75 at the median 1990-2026 roll, 0.63-0.83 for 80% of them).",
+        # The Dao of Capital ch. 9 prototype; addendum section 3 alternatives; dao-of-capital-taleb design 5
+        note="99.5% portfolio, 0.5% spent every month on 2-month S&P 500 puts very far out of the money (delta "
+             "0.005, about 25% below the index), each sold a month later. No leverage. These strikes rest on the "
+             "far end of the price model, which no index checks.",
     ),
     Candidate(
         "put_spread", "Put spread 10/25", "insurance", "option",
         replace(UNIVERSA_SPEC, legs=(Leg("P", otm=0.10, **_RULE_B), Leg("P", otm=0.25, qty=-1.0, **_RULE_B))),
         w_grid=_FINE, rebalance="annual", model_priced=True,
-        note="Long 10% / short 25% OTM SPX put spread on universa_model's calendar and budget: monthly tranches of "
-             "the third monthly expiry sold at <= 35 days left, 6% of the sleeve a month on the year-end NAV, "
-             "harvested into T-bills at year-end (critics-and-literature design 8-9).",
+        # critics-and-literature design 8-9
+        note="Buys S&P 500 puts 10% out of the money and sells puts 25% out of the money, on the Universa model's "
+             "calendar and budget: 6% of the sleeve a month, reset at year-end.",
     ),
     Candidate(
         "prot_put", "Protective put 5% OTM", "insurance", "option", OptionSpec((Leg("P", otm=0.05),), mode="overlay"),
         w_grid=_UNIT, model_priced=True,
-        note="Protective put, PPUT-like (critics-and-literature T1, T12): 5% OTM 1-month SPX puts held to expiry on "
-             "downside beta x the core's value, financed by selling core; third-Friday rolls.",
+        # critics-and-literature T1, T12
+        note="1-month S&P 500 puts 5% out of the money, held to expiry, covering the portfolio's downside beta and "
+             "paid for by selling some of the portfolio. Close to what Cboe's PPUT index does.",
     ),
     Candidate(
         "collar", "Collar 95-110", "insurance", "option",
         OptionSpec((Leg("P", otm=0.05, tenor_months=3, hold_months=3, every_months=3), Leg("C", otm=0.10, qty=-1.0)),
                    mode="overlay"),
         w_grid=_UNIT, model_priced=True,
-        note="95-110 collar on Cboe CLL's structure (addendum section 5): a 3-month 95% put bought every third month, "
-             "a 1-month 110% call sold monthly, on downside beta x the core's value.",
+        # addendum section 5
+        note="A 3-month 95% put bought every third month and a 1-month 110% call sold every month, covering the "
+             "portfolio's downside beta. The structure of Cboe's CLL index.",
     ),
     Candidate(
         "pput_idx", "Cboe PPUT index", "insurance", "index", source="pput", w_grid=_UNIT, rebalance="annual",
-        note="Cboe S&P 500 5% Put Protection Index levels (real quotes; data-and-implementation Q6.1); back-tested "
-             "before its 2015-08-03 launch.",
+        # data-and-implementation Q6.1
+        note="Cboe S&P 500 5% Put Protection Index: real option quotes. Back-tested before its 2015-08-03 launch.",
     ),
     Candidate(
         "pput3m_idx", "Cboe PPUT3M index", "insurance", "index", source="pput3m", w_grid=_UNIT, rebalance="annual",
-        note="Cboe 3-month 10% OTM Put Protection Index (addendum section 5; pass data.cboe('PPUT3M') as "
-             "px['pput3m']); back-tested before its 2021-08-02 launch.",
+        # addendum section 5; levels: data.cboe('PPUT3M') as px['pput3m']
+        note="Cboe's 3-month put protection index, with puts 10% out of the money: real option quotes. Back-tested "
+             "before its 2021-08-02 launch.",
     ),
     Candidate(
         "cll_idx", "Cboe CLL index", "insurance", "index", source="cll", w_grid=_UNIT, rebalance="annual",
-        note="Cboe 95-110 Collar Index from 2009-10-16 only (the file's -19.8% splice; addendum section 13); "
-             "2020-02-28 / 2020-03-02 likely bad put marks, kept and flagged; back-tested before its 2008-09-04 "
-             "launch.",
+        # from 2009-10-16 because of the file's -19.8% splice; addendum section 13
+        note="Cboe S&P 500 95-110 Collar Index: real option quotes, used from 2009-10-16 because Cboe's file breaks "
+             "there. Its 2020-02-28 and 2020-03-02 levels look wrong; they are kept.",
     ),
     Candidate(
         "vxth_idx", "Cboe VXTH index", "insurance", "index", source="vxth", w_grid=_UNIT, rebalance="annual",
-        note="Cboe VIX Tail Hedge Index (S&P 500 plus VIX calls; a catalog candidate, not a pricer target, its w(F) "
-             "schedule unverified: data-and-implementation Q6.5); back-tested before its 2011-07-29 launch.",
+        # a catalog candidate, not a pricer target, its w(F) schedule unverified: data-and-implementation Q6.5
+        note="Cboe VIX Tail Hedge Index: the S&P 500 plus VIX calls. Back-tested before its 2011-07-29 launch.",
     ),
     Candidate(
         "tail", "Cambria TAIL ETF", "insurance", "etf", source="TAIL", w_grid=_UNIT, rebalance="annual",
-        note="Cambria Tail Risk ETF (2017 on): too short a history (insufficient history); duration-contaminated, "
-             "about 90% 10-year Treasuries plus puts (addendum section 4).",
+        # addendum section 4
+        note="Cambria Tail Risk ETF, from 2017: too short a history for a verdict. About 90% of it is 10-year "
+             "Treasuries, so it also moves with interest rates.",
     ),
     Candidate(
         "tail_proxy", "TAIL proxy (filings)", "insurance", "composite", TAIL_SPEC, source="DGS10", w_grid=_UNIT,
         rebalance="annual", model_priced=True,
-        note="Addendum section 4 / D9 (gap-8-q7 F14-F15): each month 1% of NAV on ~8% OTM SPX puts 14 months out "
-             "(TAIL buys the quarterly expiry 13-15 months out), 75% sold at the first roll <= 135 days left, the rest "
-             "<= 45; the non-put capital 90% constant-maturity 10-year Treasury (par-bond proxy on FRED DGS10), 10% "
-             "T-bills, so the bond is ~85-90% of NAV and drifts with the put marks; 0.60%/yr fee accrued daily. "
-             "One put sleeve whose cash earns the bond mix. Priced off the vix1y pillar; duration-contaminated.",
+        # addendum section 4 / D9; gap-8-q7 F14-F15; priced off the vix1y pillar
+        note="Cambria TAIL rebuilt from its filings: each month 1% of the fund buys S&P 500 puts about 8% out of "
+             "the money, 14 months out, sold after 10 months (75%) and 13 months (25%). The rest is 90% 10-year "
+             "Treasuries and 10% T-bills, less a 0.60% yearly fee, so it also moves with interest rates.",
     ),
     Candidate(
         "tbills", "T-bills (hold less equity)", "store_of_value", "series", source="rf", w_grid=_UNIT,
         rebalance="annual",
-        note="3-month T-bills (FRED DTB3): AQR's 'hold less equity' baseline (critics-and-literature design 5); "
-             "store of value, mechanical.",
+        # critics-and-literature design 5; FRED DTB3
+        note="3-month T-bills: simply holding less equity, the baseline every hedge has to beat.",
     ),
     Candidate(
         "ust10", "10-year Treasury proxy", "store_of_value", "series", source="DGS10", w_grid=_UNIT,
         rebalance="annual",
-        note="Constant-maturity 10-year par-bond proxy on FRED DGS10 (1962 on); store of value, statistical: it fell "
-             "with stocks in 2022 (addendum section 14).",
+        # par-bond proxy on FRED DGS10; addendum section 14
+        note="A constant-maturity 10-year Treasury built from FRED yields, from 1962. It fell with stocks in 2022.",
     ),
     Candidate(
         "tlt", "TLT (20+ year Treasuries)", "store_of_value", "etf", source="TLT", w_grid=_UNIT, rebalance="annual",
-        note="iShares 20+ Year Treasury Bond ETF (2002 on); store of value, statistical (addendum section 14).",
+        # addendum section 14
+        note="iShares 20+ Year Treasury Bond ETF, from 2002.",
     ),
     Candidate(
         "ief", "IEF (7-10 year Treasuries)", "store_of_value", "etf", source="IEF", w_grid=_UNIT, rebalance="annual",
-        note="iShares 7-10 Year Treasury Bond ETF (2002 on); store of value, statistical (addendum section 14).",
+        # addendum section 14
+        note="iShares 7-10 Year Treasury Bond ETF, from 2002.",
     ),
     Candidate(
         "gold", "Gold (GLD)", "insurance", "etf", source="GLD", w_grid=_UNIT, rebalance="annual",
-        note="SPDR Gold Shares (2004 on): insurance (candidate), statistical; the book's index files gold under "
-             "insurance (addendum D12). It worked mainly in the 1970s.",
+        # addendum D12 (the book's index files gold under insurance)
+        note="SPDR Gold Shares, from 2004. Gold's best record as a hedge is from the 1970s, before this sample.",
     ),
     Candidate(
         "trend", "S&P 500 trend (12-month TSMOM)", "alpha", "series", source="spxtr", w_grid=_UNIT,
         rebalance="annual",
-        note="S&P 500 12-month time-series momentum, long / flat, monthly signal (addendum section 14): alpha, "
-             "statistical.",
+        # addendum section 14
+        note="Holds the S&P 500 while its past 12-month return beats T-bills and T-bills otherwise, checked every "
+             "month.",
     ),
     Candidate(
         "dbmf", "DBMF (managed futures)", "alpha", "etf", source="DBMF", w_grid=_UNIT, rebalance="annual",
-        note="iMGP DBi Managed Futures Strategy ETF (2019 on), CTA replication: alpha, statistical (addendum section "
-             "14); too short a history (insufficient history).",
+        # CTA replication; addendum section 14
+        note="iMGP DBi Managed Futures Strategy ETF, from 2019: too short a history for a verdict.",
     ),
     Candidate(
         "sixty_forty", "60/40 reference", "baseline", "composite", source="AGG", w_grid=(0.4,), rebalance="annual",
-        note="Reference row (addendum D7): the core 60% / US Aggregate bonds 40% (iShares AGG from 2003, the DGS10 "
-             "par-bond proxy before), rebalanced annually; with an S&P 500 TR core it is the classic 60/40.",
+        # addendum D7
+        note="A reference, not a haven: 60% portfolio and 40% US aggregate bonds (iShares AGG from 2003, a 10-year "
+             "Treasury before), reset every year. On the S&P 500 it is the classic 60/40.",
     ),
 )}
 OPTION_PICKS = ("universa_model", "dao_ch9", "put_spread", "pput_idx", "collar")  # suggest: downside beta >= 0.7
@@ -291,8 +298,7 @@ def _series(src: str, mkt: pd.DataFrame, px: pd.DataFrame | None) -> pd.Series:
     for frame in (mkt, px):
         if frame is not None and src in frame and frame[src].notna().any():
             return frame[src]
-    raise ValueError(f"no {src.upper()} data: its download failed, so try again in a minute (in code: pass it as a "
-                     "column of px)")
+    raise ValueError(f"no {src.upper()} data: its download failed, so try again in a minute")
 
 
 def _anchors(c: Candidate, index: pd.DatetimeIndex) -> pd.DatetimeIndex | None:
@@ -376,7 +382,7 @@ def build_sleeve(
 
 def suggest(diag: dict) -> list[tuple[str, str]]:
     """Shortlist (candidate key, reason) from metrics.diagnose output (downside_beta, eff_n, top1), in
-    priority order, each key once with its reasons joined by "; ": tbills (the baseline); downside beta
+    priority order, each key once with its reasons joined by ". ": tbills (the baseline); downside beta
     >= 0.7 the index-put presets OPTION_PICKS; downside beta < 0.4 trend and ust10, the alternatives
     without index beta; then always ust10 (2022 shown), gold, trend, tail and dbmf (short history) and
     tail_proxy (TAIL's structure with a longer history). Every index-put key suggested (OPTION_PICKS,
@@ -384,31 +390,31 @@ def suggest(diag: dict) -> list[tuple[str, str]]:
     not single-name risk" when eff_n < 5 or top1 > 0.25, unless the optional r2 (the squared correlation with
     the S&P 500) is 0.9 or more: a book of one index fund is one holding but no single name."""
     b, eff_n, top1, r2 = (diag.get(k, np.nan) for k in ("downside_beta", "eff_n", "top1", "r2"))
-    out = [("tbills", "baseline: hold less equity (AQR's test); a haven must beat this divested mix")]
+    out = [("tbills", "Baseline to beat: less equity")]
     if b >= 0.7:
-        out += [(k, f"downside beta {b:.2f} >= 0.7: index puts track this portfolio's crashes") for k in OPTION_PICKS]
-    risk = f"downside beta {b:.2f} < 0.4: index puts carry basis risk here"
+        out += [(k, f"Downside beta {b:.2f}: index puts fit") for k in OPTION_PICKS]
+    risk = f"Downside beta {b:.2f}: index puts carry basis risk"
     if b < 0.4:
-        out += [("trend", f"{risk}; trend needs no index beta (alpha)"),
-                ("ust10", f"{risk}; Treasuries hedge rate-led crashes (store of value)")]
+        out += [("trend", f"{risk}, trend does not"),
+                ("ust10", f"{risk}, Treasuries do not")]
     out += [
-        ("ust10", "store of value, statistical: shown with 2022, when bonds fell with stocks"),
-        ("gold", "insurance (candidate), statistical: the book files gold under insurance"),
-        ("trend", "alpha archetype: S&P 500 time-series momentum"),
-        ("tail", "short history (2017 on): reported as insufficient history; duration-contaminated"),
-        ("dbmf", "short history (2019 on): reported as insufficient history"),
-        ("tail_proxy", "TAIL's structure rebuilt from its filings, testable over a longer history"),
+        ("ust10", "Often up in a crash, down with stocks in 2022"),
+        ("gold", "Up in some crashes, no contract behind it"),
+        ("trend", "Leaves stocks when their 12-month trend turns down"),
+        ("tail", "Tail-hedge fund from 2017: too short a history"),
+        ("dbmf", "Managed futures fund from 2019: too short a history"),
+        ("tail_proxy", "TAIL rebuilt from its filings, longer history"),
     ]
     puts = [k for k in (*OPTION_PICKS, "tail", "tail_proxy") if k in {k for k, _ in out}]
     if b < 0.4:
         out += [(k, risk) for k in puts]
     if (eff_n < 5 or top1 > 0.25) and not r2 >= 0.9:
-        conc = f"index puts hedge beta, not single-name risk (effective N {eff_n:.1f}, top holding {top1:.0%})"
+        conc = f"Index puts miss single-name risk (top holding {top1:.0%})"
         out += [(k, conc) for k in puts]
     reasons: dict[str, list[str]] = {}
     for k, why in out:
         reasons.setdefault(k, []).append(why)
-    return [(k, "; ".join(v)) for k, v in reasons.items()]
+    return [(k, ". ".join(v)) for k, v in reasons.items()]
 
 
 def funded_frontier(
@@ -610,6 +616,11 @@ def _sold_before_expiry(spec: OptionSpec) -> bool:
         math.ceil((L.hold_months or L.tenor_months) / every) * every < L.tenor_months for L in spec.legs)
 
 
+def _share(w: float) -> str:
+    """A weight in a note: 0.0333 -> "3.33%"."""
+    return f"{w * 100:.4g}%"
+
+
 def evaluate(
     c: Candidate, core_r: pd.Series, sleeve_r: pd.Series, rebalance: pd.DatetimeIndex, mkt: pd.DataFrame, *,
     dd_cap: float = 0.30, cash_table: pd.DataFrame | None = None, policy: Policy = Policy(), funding: str = "carve_out",
@@ -686,10 +697,10 @@ def evaluate(
     if funding == "relever":
         cut, grid = grid[grid > RELEVER_MAX_W], grid[grid <= RELEVER_MAX_W]
         if not (grid > 0).any():
-            raise ValueError(f"{c.key}: relever needs a grid weight in (0, 1/3] (L = 1 / (1 - w) <= 1.5), got "
-                             f"{c.w_grid}")
+            raise ValueError("borrowing is tested only up to a third of the portfolio, and every weight of this haven "
+                             "is above that; pay for it by selling holdings")
         if len(cut):
-            notes.append("relever: grid weights above 1/3 dropped (" + ", ".join(f"{w:g}" for w in cut) + ")")
+            notes.append("bought with a loan: weights above 33% not tested (" + ", ".join(map(_share, cut)) + ")")
     table, nav = funded_frontier(core_r, sleeve_r, grid, rebalance, policy, funding, mkt["rf"])
     start, end = nav.index[0], nav.index[-1]
     years = (end - start).days / 365.25
@@ -698,19 +709,18 @@ def evaluate(
     positive = table.index[table.index > 0]
     w_s = w_star if w_star > 0 or positive.empty else float(positive.min())
     if w_s != w_star:
-        notes.append(f"w* = 0: sleeve scores at w = {w_s:g}, the smallest grid weight")
+        notes.append(f"no weight raised growth: calm-year, crash and premium figures read at {_share(w_s)}")
         # CAGR is concave in w: if a tenth of the first step gains nothing, no smaller weight gains 1 bp
         near = funded_frontier(core_r, sleeve_r, np.array([0.0, w_s / 10]), rebalance, policy, funding, mkt["rf"])[0]["cagr"]
         if (gain := (near.iloc[1] - near.iloc[0]) * 1e4) > 0.1:
-            notes.append(f"{COARSE}: w = {w_s / 10:g} raises CAGR by {gain:.1f} bp/yr")
+            notes.append(f"{COARSE}: {_share(w_s / 10)} raises growth by {gain:.1f} bp a year")
     w_twin = w_cap if w_cap > 0 else w_eval({"candidate": c.key, "w_star": w_star, "w_scores": w_s, "_nav": nav})
     if np.isnan(w_cap):
-        notes.append(f"no w meets the {dd_cap:.0%} drawdown cap: w_cap n/a, the AQR twins at w = {w_twin:g}")
+        notes.append(f"no weight stays within the {dd_cap:.0%} drawdown cap: T-bill comparisons at {_share(w_twin)}")
     if w_star == 1:
         notes.append(REPLACES)
     if funding == "relever":
-        notes.append(f"levered: 100% in the core plus the sleeve (and any equity it holds), bought with a loan at "
-                     f"rf + 50 bp; gross exposure {1 + w_star:.3g}x")
+        notes.append(f"bought with a loan at T-bills + 0.5%: gross exposure {1 + w_star:.3g}x")
     if cash_table is None:
         cash_table, _ = backtest.frontier(core_r.loc[start:end], sleeves.tbill_sleeve(mkt).loc[start:end], CASH_GRID,
                                           rebalance, policy, metrics.CRASHES)
@@ -728,7 +738,7 @@ def evaluate(
                                    rebalance_calendar(nav.index, "annual"), policy)
         bench |= {"bench_6040_cagr": float(metrics.cagr(b60[0.4])), "bench_6040_maxdd": float(metrics.max_drawdown(b60[0.4]))}
     except ValueError:  # no AGG (or DGS10 before it) in px, or no overlap with the sample
-        notes.append("60/40 benchmark not run: pass AGG in px (and DGS10 when the sample starts before AGG)")
+        notes.append("60/40 benchmark not run: no AGG prices (or 10-year Treasury yields before them)")
 
     pair = pd.DataFrame({"u": nav[0.0], "h": nav[w_star]})
     ann = metrics.full_year_returns(pair)
@@ -773,13 +783,13 @@ def evaluate(
     if c.spec is not None:
         shock = shock_pnl(c, mkt, w_p, equity=1.0 if funding == "relever" else None, pricing_kw=pricing_kw)
         shock20 = shock[SHOCK_VIX[1]]
-        notes.append(f"-20% month at w = {w_p:g} on an S&P 500 core: P&L " + " / ".join(f"{p:+.1%}" for p in shock.values())
-                     + " with VIX " + " / ".join(f"{v:g}" for v in shock) + " after it")
+        notes.append(f"S&P 500 down 20% in a month, {_share(w_p)} held: " + " / ".join(f"{p:+.1%}" for p in shock.values())
+                     + " with VIX " + " / ".join(f"{v:g}" for v in shock))
     if c.kind == "option" and c.spec.mode == "premium":
         calm = calm_years(nav[w_p], nav[0.0], spx_annual)
         if len(calm):  # one year such as 2020 can turn the mean, so the median goes with it
-            notes.append(f"years with the S&P 500 above -15%: mean change {calm.mean():+.1%}, median {calm.median():+.1%} "
-                         f"of NAV at w = {w_p:g}" + (f", a bleed above the {BLEED_WARN:.1%} warning"
+            notes.append(f"years with the S&P 500 above -15%: mean change {calm.mean():+.1%}, median {calm.median():+.1%}, "
+                         f"at {_share(w_p)}" + (f", above the {BLEED_WARN:.1%} warning"
                                                      if -calm.mean() > BLEED_WARN else ""))
     critic = critic_view(sleeve_r, spx_r, mkt["rf"])
     launch = LAUNCH.get(c.source) if c.kind == "index" else None
@@ -787,7 +797,7 @@ def evaluate(
         notes.append(f"Cboe back-test levels before the {launch} launch")
     bad = [d for d in replicate.BAD_MARKS.get(str(c.source).upper(), ()) if start <= pd.Timestamp(d) <= end]
     if c.kind == "index" and bad:
-        notes.append(f"likely bad Cboe marks kept (flagged): {', '.join(bad)}")
+        notes.append(f"likely bad Cboe marks kept: {', '.join(bad)}")
 
     checks: dict[str, bool | None] = {}
     if years < 10 or not crash:
@@ -813,8 +823,7 @@ def evaluate(
             checks["roll_offsets"] = (all(rebuilt(offset_bdays=k) for k in OFFSETS) if _sold_before_expiry(c.spec)
                                       else None)
             if checks["roll_offsets"] is None:
-                notes.append("roll-offset sweep skipped: legs held to expiry (an offset would change coverage and "
-                             "tenor)")
+                notes.append("roll days not tested: its options are held to expiry")
             checks["mid_fills"] = rebuilt(h=0.0)
             if c.model_priced:
                 z = (pricing_kw or {}).get("z_cap", pricing.Z_CAP)
