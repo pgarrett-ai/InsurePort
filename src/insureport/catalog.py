@@ -42,12 +42,18 @@ REBALANCE = ("events", "monthly", "quarterly", "annual")
 H_DEFAULT = 0.04  # half-spread / mid: an 8%-of-mid spread on deep-OTM 2-3 month puts (addendum section 12)
 # ponytail: the near-money overlays (prot_put, collar) share H_DEFAULT; pass pricing_kw h if their spread matters
 W_UNIVERSA = 0.0333  # the 96.67 / 3.33 model portfolio
+PRESET_W = {"universa_model": W_UNIVERSA, "universa_2023": 0.02, "dao_ch9": 0.005}  # each preset's own weight
+# havens built from index puts (the spread and the collars also sell an option): synthetic, Cboe index or ETF
+PUT_BASED = ("universa_model", "universa_2023", "dao_ch9", "put_spread", "prot_put", "collar", "pput_idx",
+             "pput3m_idx", "cll_idx", "tail", "tail_proxy")
+COARSE = "the weight grid starts too high"  # evaluate's note when w* = 0 only because smaller weights were not tried
 UNIVERSA_LABEL = "self-reported, hypothetical, window-dependent"
 CASH_GRID = np.linspace(0, 1, 41)  # the T-bill frontier behind the AQR twins
 RELEVER_MAX_W = 1 / 3  # relever runs L = 1 / (1 - w) <= 1.5, the design's "hold more equity" range
 OFFSETS = (5, 10, 15)  # roll-offset sweep, business days
 SHOCK, SHOCK_VIX = -0.20, (40.0, 55.0, 70.0)  # shock_pnl: the S&P 500 month, every VIX pillar at its end
 CALM_ROWS = 252  # shock_pnl's pre-shock state: the medians of mkt's last year, the same recent market as its spot
+MIN_PERIODS = 5  # fewer rebalance periods leave a block bootstrap nothing to resample: n/a
 BLEED_WARN = 0.026  # calm-year bleed warning, %/yr of NAV (Brown's gross-decay estimate; addendum section 3)
 TAIL_BOND, TAIL_BUDGET, TAIL_FEE = 0.90, 0.01, 0.006  # TAIL proxy: bond share of the non-put capital, puts / NAV a month, fee
 # Cambria TAIL calendar-year NAV returns (data-and-implementation Q7; addendum section 4)
@@ -147,7 +153,8 @@ CANDIDATES: dict[str, Candidate] = {c.key: c for c in (
         # 0.70 fallback is not wired: strike_for_delta brackets |delta| 0.005 at any vol and fails only on NaN
         # inputs, and rolls skip rows without usable inputs
         OptionSpec((Leg("P", delta=-0.005, tenor_months=2, hold_months=1),)),
-        w_grid=tuple(np.round(np.arange(1, 9) * 0.0025, 4).tolist()), model_priced=True,
+        # fine steps first: a sleeve that spends itself every month costs 12 x w a year, so its best weight is under 0.25%
+        w_grid=tuple(np.round([*np.arange(1, 5) * 0.0005, *np.arange(1, 9) * 0.0025], 4).tolist()), model_priced=True,
         note="The Dao of Capital ch. 9 prototype (addendum section 3 alternatives; dao-of-capital-taleb design 5): "
              "99.5/0.5, 0.5% of NAV a month gross on 2-month SPX puts at |delta| 0.005, each sold a month later, the "
              "split reset at every monthly roll, no leverage. The delta strike rests on the model's far wing, which "
@@ -208,9 +215,7 @@ CANDIDATES: dict[str, Candidate] = {c.key: c for c in (
              "(TAIL buys the quarterly expiry 13-15 months out), 75% sold at the first roll <= 135 days left, the rest "
              "<= 45; the non-put capital 90% constant-maturity 10-year Treasury (par-bond proxy on FRED DGS10), 10% "
              "T-bills, so the bond is ~85-90% of NAV and drifts with the put marks; 0.60%/yr fee accrued daily. "
-             "DEVIATION from the brief (backtest.simulate of the bonds and a put sleeve reset on its rolls, which "
-             "rescaled the whole ladder every month): one put sleeve whose cash earns the bond mix. Priced off the "
-             "vix1y pillar; duration-contaminated.",
+             "One put sleeve whose cash earns the bond mix. Priced off the vix1y pillar; duration-contaminated.",
     ),
     Candidate(
         "tbills", "T-bills (hold less equity)", "store_of_value", "series", source="rf", w_grid=_UNIT,
@@ -349,6 +354,7 @@ def build_sleeve(
             carry = TAIL_BOND * sleeves.bond_proxy(y) + (1 - TAIL_BOND) * sleeves.tbill_sleeve(span)
         df = sleeves.option_sleeve(span, spec, underlying=core_r if overlay else None, chain=chain,
                                    anchors=_anchors(c, span.index), carry=carry, **kw)
+        df.attrs = {}  # the leg ledger: nothing below reads it, and pandas deep-copies it into every derived object
         r = df["ret"].copy()
         r.attrs = {}
         if carry is not None:
@@ -361,7 +367,7 @@ def build_sleeve(
     elif c.source == "rf":
         r = sleeves.tbill_sleeve(mkt)
     elif c.source == "spxtr":
-        r = sleeves.tsmom_sleeve(mkt["spxtr"], mkt["rf"])
+        r = sleeves.tsmom_sleeve(mkt["spxtr"], mkt["rf"], excess=mkt.get("mom12"))
     elif c.kind == "series":
         r = sleeves.bond_proxy(_series(c.source, mkt, px))
     else:
@@ -376,8 +382,9 @@ def suggest(diag: dict) -> list[tuple[str, str]]:
     without index beta; then always ust10 (2022 shown), gold, trend, tail and dbmf (short history) and
     tail_proxy (TAIL's structure with a longer history). Every index-put key suggested (OPTION_PICKS,
     tail, tail_proxy) gets the basis-risk warning when downside beta < 0.4 and "index puts hedge beta,
-    not single-name risk" when eff_n < 5 or top1 > 0.25."""
-    b, eff_n, top1 = (diag.get(k, np.nan) for k in ("downside_beta", "eff_n", "top1"))
+    not single-name risk" when eff_n < 5 or top1 > 0.25, unless the optional r2 (the squared correlation with
+    the S&P 500) is 0.9 or more: a book of one index fund is one holding but no single name."""
+    b, eff_n, top1, r2 = (diag.get(k, np.nan) for k in ("downside_beta", "eff_n", "top1", "r2"))
     out = [("tbills", "baseline: hold less equity (AQR's test); a haven must beat this divested mix")]
     if b >= 0.7:
         out += [(k, f"downside beta {b:.2f} >= 0.7: index puts track this portfolio's crashes") for k in OPTION_PICKS]
@@ -396,7 +403,7 @@ def suggest(diag: dict) -> list[tuple[str, str]]:
     puts = [k for k in (*OPTION_PICKS, "tail", "tail_proxy") if k in {k for k, _ in out}]
     if b < 0.4:
         out += [(k, risk) for k in puts]
-    if eff_n < 5 or top1 > 0.25:
+    if (eff_n < 5 or top1 > 0.25) and not r2 >= 0.9:
         conc = f"index puts hedge beta, not single-name risk (effective N {eff_n:.1f}, top holding {top1:.0%})"
         out += [(k, conc) for k in puts]
     reasons: dict[str, list[str]] = {}
@@ -447,8 +454,10 @@ def calm_year_bleed(nav_w: pd.Series, nav_0: pd.Series, spx_annual: pd.Series) -
 def critic_view(sleeve_r: pd.Series, spxtr_r: pd.Series, rf: pd.Series) -> dict:
     """The sleeve stand-alone, the critics' (AQR's) view: cagr and max_dd of its NAV, ann_vol, sharpe
     (mean / std of the daily excess return over cash_returns(rf) x sqrt 252) and the daily OLS of its
-    excess return on the S&P 500's (spxtr_r) on common dates: beta and alpha (intercept x 252). The first
-    row is the placeholder every sleeve starts with and is skipped."""
+    excess return on the S&P 500's (spxtr_r) on common dates: beta and alpha (intercept x 252), both NaN for a
+    sleeve that loses over 99% a year on its own: its daily returns are on what little is left, and 252 of them
+    add up to thousands of percent nobody earned. The first row is the placeholder every sleeve starts with and
+    is skipped."""
     s = sleeve_r.copy()
     s.attrs = {}
     nav = metrics.nav_from_returns(s)
@@ -456,11 +465,12 @@ def critic_view(sleeve_r: pd.Series, spxtr_r: pd.Series, rf: pd.Series) -> dict:
     ex = (s - cash).iloc[1:]
     both = pd.concat([ex, spxtr_r.reindex(ex.index) - cash.iloc[1:]], axis=1).dropna()
     y, x = both.iloc[:, 0], both.iloc[:, 1]
-    beta = metrics.beta(y, x)
+    cagr = float(metrics.cagr(nav))
+    beta = metrics.beta(y, x) if cagr > -0.99 else np.nan
     with np.errstate(invalid="ignore", divide="ignore"):  # a T-bill sleeve has no excess return: NaN Sharpe
         sharpe = float(ex.mean() / ex.std() * np.sqrt(252))
     return {
-        "cagr": float(metrics.cagr(nav)),
+        "cagr": cagr,
         "ann_vol": float(metrics.ann_vol(s.iloc[1:])),
         "max_dd": float(metrics.max_drawdown(nav)),
         "sharpe": sharpe,
@@ -478,10 +488,13 @@ def return_on_premium(sleeve_r: pd.Series, rf: pd.Series, rebalance: pd.Datetime
     fraction of the NAV at the time) x the sleeve's growth since the period start, except on a period's last row (a
     rebalance date), whose purchase is made with the refilled unit capital of the next period (x 1, after a
     wipe-out too); the result is the summed P&L over the summed premium. -1 = every premium dollar lost, 0 =
-    break-even. NaN without premium_paid attrs or premium spent. Not for overlays: their excess return includes the
-    core they hold."""
-    paid = sleeve_r.attrs.get("premium_paid")
+    break-even. NaN without premium_paid attrs or premium spent, and when a rebalance falls between purchases while
+    options are held (the coverage attr): that refill buys options at their mark, which premium_paid does not count.
+    Not for overlays: their excess return includes the core they hold."""
+    paid, held = sleeve_r.attrs.get("premium_paid"), sleeve_r.attrs.get("coverage")
     if paid is None or not paid.sum() > 0:
+        return np.nan
+    if held is not None and ((held > 0) & ~(paid > 0))[held.index.isin(rebalance)].any():
         return np.nan
     s = sleeve_r.copy()
     s.attrs = {}
@@ -508,7 +521,7 @@ def shock_pnl(
     rows (today's calm market, as S is: a whole-history median mixes 1990s SKEW, near 120, with today's
     spot, and the far wing's price, hence the notional the budget buys, moves several-fold with SKEW);
     between its last two rolls (March / April 2002 for month-start rolls: a steady-state ladder by then,
-    two months clear of the year-end anchor's harvest; anchors as build_sleeve sets them) S falls
+    clear of the year-end anchor's harvest; anchors as build_sleeve sets them, less any inside the shock) S falls
     geometrically to (1 + SHOCK) S and every pillar moves linearly to the SHOCK_VIX value. An overlay
     holds that index (its spec's coverage); the TAIL proxy's cash earns T-bills. Pricing as build_sleeve
     (h = H_DEFAULT unless pricing_kw). Raises ValueError when c has no spec.
@@ -518,9 +531,13 @@ def shock_pnl(
     if c.spec is None:
         raise ValueError(f"{c.key}: shock_pnl needs an option spec")
     idx = pd.bdate_range("2001-03-01", periods=300)
-    i0, i1 = idx.get_indexer(sleeves.roll_dates(idx, c.spec.roll_every_months, when=c.spec.roll_when)[-2:])
+    rolls = sleeves.roll_dates(idx, c.spec.roll_every_months, (pricing_kw or {}).get("offset_bdays", 0), c.spec.roll_when)
+    i0, i1 = idx.get_indexer(rolls[-2:])
     vols = sleeves._VOLS  # ponytail: private name; renaming it touches test_replicate, outside this slice
     calm = mkt.reindex(columns=[*vols, "skew", "rf", "q"]).iloc[-CALM_ROWS:].median()
+    anchors = _anchors(c, idx)
+    if anchors is not None:  # no harvest inside the shock: where a quarter-end falls in this made-up month means nothing
+        anchors = anchors[(anchors <= idx[i0]) | (anchors > idx[i1])]
     k = np.clip((np.arange(len(idx)) - i0) / (i1 - i0), 0.0, 1.0)  # 0 up to the shock's start, 1 from its end
     S = float(mkt["spx"].dropna().iloc[-1]) * (1 + SHOCK) ** k
     eq = 1 - w if equity is None else equity
@@ -528,7 +545,7 @@ def shock_pnl(
     for v in SHOCK_VIX:
         panel = pd.DataFrame({"spx": S, "spxtr": S, "skew": calm["skew"], "rf": calm["rf"], "q": calm["q"],
                               **{p: calm[p] + (v - calm[p]) * k for p in vols}}, index=idx)
-        df = sleeves.option_sleeve(panel, c.spec, anchors=_anchors(c, idx), **({"h": H_DEFAULT} | (pricing_kw or {})))
+        df = sleeves.option_sleeve(panel, c.spec, anchors=anchors, **({"h": H_DEFAULT} | (pricing_kw or {})))
         month = (1 + df["ret"].iloc[i0 + 1 : i1 + 1]).prod() - 1  # from the roll's NAV_post (a restart's unit capital)
         out[v] = float(eq * SHOCK + w * month)
     return out
@@ -618,9 +635,10 @@ def evaluate(
       bench_6040_cagr / _maxdd (60% S&P 500 TR / 40% AGG, the DGS10 proxy before AGG, rebalanced at
       year-end; NaN and noted unless px has AGG, and DGS10 when the sample starts before AGG);
     - the AQR twins against the T-bill frontier (cash_table, else computed on the sample over CASH_GRID,
-      carve-out, same calendar and policy), at w_cap (w* when it is NaN, noted): d_cagr_vs_dd_matched_cash_bp
+      carve-out, same calendar and policy), at w_twin = w_cap, or w_eval when that is NaN (noted) or 0 (a
+      0% sleeve is the core itself: nothing to compare): d_cagr_vs_dd_matched_cash_bp
       (backtest.dd_matched_cash_gap), dd_gap_vs_cagr_matched_cash (backtest.cagr_matched_cash_dd's
-      maxdd_gap, the divested twin), beats_deleverage (that weight > 0 and the first > 0);
+      maxdd_gap, the divested twin), beats_deleverage (the first > 0);
     - p_beat_10y: P(10-year CAGR h > u) in scenarios.bootstrap of the two NAVs' rebalance-period returns
       (rebalanced to h at each period end, as the engine is), bootstrap_paths paths, seed;
       d_cagr_p50_bp / d_cagr_nocrash_bp: median 25-year dCAGR of scenarios.book_bootstrap (joint /
@@ -676,14 +694,18 @@ def evaluate(
     start, end = nav.index[0], nav.index[-1]
     years = (end - start).days / 365.25
     w_star, w_cap = backtest.best_allocation(table, None), backtest.best_allocation(table, dd_cap)
-    w_twin = w_star if w_cap is None else w_cap
-    if w_cap is None:
-        w_cap = np.nan
-        notes.append(f"no w meets the {dd_cap:.0%} drawdown cap: w_cap n/a, the AQR twins at w*")
+    w_cap = np.nan if w_cap is None else w_cap
     positive = table.index[table.index > 0]
     w_s = w_star if w_star > 0 or positive.empty else float(positive.min())
     if w_s != w_star:
         notes.append(f"w* = 0: sleeve scores at w = {w_s:g}, the smallest grid weight")
+        # CAGR is concave in w: if a tenth of the first step gains nothing, no smaller weight gains 1 bp
+        near = funded_frontier(core_r, sleeve_r, np.array([0.0, w_s / 10]), rebalance, policy, funding, mkt["rf"])[0]["cagr"]
+        if (gain := (near.iloc[1] - near.iloc[0]) * 1e4) > 0.1:
+            notes.append(f"{COARSE}: w = {w_s / 10:g} raises CAGR by {gain:.1f} bp/yr")
+    w_twin = w_cap if w_cap > 0 else w_eval({"candidate": c.key, "w_star": w_star, "w_scores": w_s, "_nav": nav})
+    if np.isnan(w_cap):
+        notes.append(f"no w meets the {dd_cap:.0%} drawdown cap: w_cap n/a, the AQR twins at w = {w_twin:g}")
     if funding == "relever":
         notes.append(f"levered: the core at 1 / (1 - w) (100% equity) plus the sleeve (and any equity it holds), "
                      f"financed at rf + 50 bp; gross exposure {1 + w_star:.3g}x")
@@ -710,10 +732,13 @@ def evaluate(
     ann = metrics.full_year_returns(pair)
     p_beat = win10 = np.nan  # w* = 0 tests nothing: n/a, not "never beats"
     if w_star > 0:
-        per = backtest.period_returns(pair.pct_change().iloc[1:], rebalance)
-        boot = scenarios.bootstrap(per["u"], per["h"], np.array([0.0, 1.0]), max(1, round(len(per) / years)),
-                                   horizons=(10,), n_paths=bootstrap_paths, seed=seed, dd_cap=dd_cap)
-        p_beat = float(boot.at[(10, 1.0), "p_beat"])
+        # a haven without rolls has no "events": yearly blocks, not the whole sample as one
+        blocks = rebalance if len(rebalance) >= 2 else rebalance_calendar(nav.index, "annual")
+        per = backtest.period_returns(pair.pct_change().iloc[1:], blocks)
+        if len(per) >= MIN_PERIODS:
+            boot = scenarios.bootstrap(per["u"], per["h"], np.array([0.0, 1.0]), max(1, round(len(per) / years)),
+                                       horizons=(10,), n_paths=bootstrap_paths, seed=seed, dd_cap=dd_cap)
+            p_beat = float(boot.at[(10, 1.0), "p_beat"])
         ex10 = backtest.rolling_excess(nav[[0.0, w_star]], 10)[w_star].dropna()
         win10 = float((ex10 > 0).mean()) if len(ex10) else np.nan  # 10 calendar years can be < 2520 rows
 
@@ -750,8 +775,9 @@ def evaluate(
                      + " with VIX " + " / ".join(f"{v:g}" for v in shock) + " after it")
     if c.kind == "option" and c.spec.mode == "premium":
         bleed_p = calm_year_bleed(nav[w_p], nav[0.0], spx_annual)
-        notes.append(f"calm-year bleed {-bleed_p:.1%}/yr of NAV at w = {w_p:g}"
-                     + (f", above the {BLEED_WARN:.1%} warning" if -bleed_p > BLEED_WARN else ""))
+        if np.isfinite(bleed_p):  # NaN without a full calm calendar year
+            notes.append(f"calm-year bleed {-bleed_p:.1%}/yr of NAV at w = {w_p:g}"
+                         + (f", above the {BLEED_WARN:.1%} warning" if -bleed_p > BLEED_WARN else ""))
     critic = critic_view(sleeve_r, spx_r, mkt["rf"])
     launch = LAUNCH.get(c.source) if c.kind == "index" else None
     if launch and start < pd.Timestamp(launch):
@@ -806,7 +832,7 @@ def evaluate(
         "maxdd_star": float(h["max_dd"]), "calmar_star": float(h["calmar"]), "worst_year_star": float(h["worst_year"]),
         **bench, "d_cagr_vs_dd_matched_cash_bp": dd_gap * 1e4,
         "dd_gap_vs_cagr_matched_cash": backtest.cagr_matched_cash_dd(table, cash_table, w_twin)["maxdd_gap"],
-        "beats_deleverage": bool(w_twin > 0 and dd_gap > 0), "p_beat_10y": p_beat,
+        "w_twin": w_twin, "beats_deleverage": bool(dd_gap > 1e-9), "p_beat_10y": p_beat,
         "d_cagr_p50_bp": d50 * 1e4, "d_cagr_nocrash_bp": book("no_crash") * 1e4, "rolling10_win_rate": win10,
         "w_scores": w_s, "crash_payoff_mean": float(payoff.mean()) if crash else np.nan,
         "crash_payoff_fast": float(payoff[speed == "fast"].mean()) if (speed == "fast").any() else np.nan,
@@ -823,6 +849,26 @@ def evaluate(
         or "not run",
         "notes": "; ".join(notes), "_table": table, "_nav": nav, "_cash": cash_table,
     }
+
+
+def w_eval(row: dict) -> float:
+    """The weight to read a candidate's cost at: w* when positive, else the preset's own weight (PRESET_W) when it
+    is on the frontier grid, else evaluate's w_scores (the smallest grid weight). At w* = 0 every
+    hedged-minus-unhedged statistic is 0 by construction, which hides what a rejected haven costs."""
+    if row["w_star"] > 0:
+        return row["w_star"]
+    w = PRESET_W.get(row["candidate"])
+    return w if w is not None and w in row["_nav"] else row["w_scores"]
+
+
+def ce_point(row: dict) -> dict:
+    """An evaluate row's point on the cost-effectiveness plane at w_eval: arith_cost_bp (change in the mean
+    calendar-year return), vol_tax_saved_bp and d_cagr_bp (dCAGR ~ cost + tax saved; partial first and last years
+    make the two sides differ a little)."""
+    w, t = w_eval(row), row["_table"]
+    return {"w_eval": w, "arith_cost_bp": float(t.at[w, "arith_mean"] - t.at[0.0, "arith_mean"]) * 1e4,
+            "vol_tax_saved_bp": float(t.at[0.0, "vol_tax"] - t.at[w, "vol_tax"]) * 1e4,
+            "d_cagr_bp": float(t.at[w, "cagr"] - t.at[0.0, "cagr"]) * 1e4}
 
 
 def rank(rows: list[dict]) -> pd.DataFrame:

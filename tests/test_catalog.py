@@ -94,6 +94,7 @@ def test_candidates_are_well_formed():
     d = CANDIDATES["dao_ch9"]
     assert (d.spec.legs[0].otm, d.spec.legs[0].delta, d.spec.legs[0].tenor_months, d.spec.legs[0].hold_months) == (
         None, -0.005, 2, 1) and (d.spec.premium_frac, d.rebalance) == (1.0, "events")
+    assert min(d.w_grid) == 0.0005 and {0.001, 0.0025, catalog.PRESET_W["dao_ch9"]} <= set(d.w_grid)  # its best is 0.1%
     assert CANDIDATES["gold"].archetype == "insurance" and CANDIDATES["tbills"].archetype == "store_of_value"
     assert CANDIDATES["trend"].archetype == "alpha" and CANDIDATES["sixty_forty"].w_grid == (0.4,)
     with pytest.raises(ValueError, match="kind"):
@@ -230,6 +231,8 @@ def test_suggest_concentration_warning_whatever_the_beta():
     out = dict(catalog.suggest({"downside_beta": 0.5, "eff_n": 1.0, "top1": 1.0}))  # a single stock
     assert not set(catalog.OPTION_PICKS) & set(out)
     assert "single-name" in out["tail"] and "single-name" in out["tail_proxy"] and "single-name" not in out["gold"]
+    fund = catalog.suggest({"downside_beta": 1.0, "eff_n": 1.0, "top1": 1.0, "r2": 0.99})  # one index fund
+    assert not any("single-name" in why for _, why in fund)
 
 
 def test_suggest_low_beta_flags_basis_risk():
@@ -303,7 +306,7 @@ def test_evaluate_scores_at_the_kelly_weight_and_compares_twins_at_the_cap():
     assert row["d_cagr_bp"] == pytest.approx(1e4 * (t.at[0.1, "cagr"] - t.at[0.0, "cagr"]), rel=1e-12)
     assert row["d_cagr_vs_dd_matched_cash_bp"] == pytest.approx(1e4 * backtest.dd_matched_cash_gap(t, cash, 0.02))
     assert row["dd_gap_vs_cagr_matched_cash"] == pytest.approx(backtest.cagr_matched_cash_dd(t, cash, 0.02)["maxdd_gap"])
-    # no weight meets a 5% cap: w_cap is n/a and the twins fall back to w*
+    # no weight meets a 5% cap: w_cap is n/a and the twins fall back to the weight held, here w*
     row = catalog.evaluate(TOY, core, _dominant(core), cal, mkt, dd_cap=0.05, cash_table=cash, bootstrap_paths=200)
     t = row["_table"]
     assert row["w_star"] == 0.1 and np.isnan(row["w_cap"]) and "w_cap n/a" in row["notes"]
@@ -381,8 +384,37 @@ def test_evaluate_cash_sleeve_is_not_cost_effective():
     row = catalog.evaluate(CANDIDATES["tbills"], core, sleeve, cal, mkt, bootstrap_paths=300)
     assert row["maxdd_unhedged"] > -0.30 and row["w_star"] == 0 and row["d_cagr_bp"] == 0
     assert row["verdict"] == "not cost-effective" and not row["beats_deleverage"]
+    assert row["w_cap"] == 0 and row["w_twin"] == 0.05  # the core meets the cap: no twin at 0%, which is the core itself
     assert np.isnan(row["p_beat_10y"]) and np.isnan(row["rolling10_win_rate"])  # nothing tested at w* = 0: n/a
     assert "smallest grid weight" in row["notes"] and row["calm_year_bleed"] < 0  # scored at w = 0.05
+
+
+def test_a_best_weight_below_the_grid_is_noted():
+    # a haven that pays 60% in the one crash month in 24 and loses 4% in the others: good for growth at 1%, not at 40%
+    mkt, core = _history()
+    idx = core.index
+    month = idx.to_period("M")
+    last = pd.Series(idx, index=idx).groupby(month).transform("max") == idx
+    crash = pd.Series((month.year * 12 + month.month) % 24 == 0, index=idx)
+    core = pd.Series(0.0, idx).mask(last, 0.012).mask(last & crash, -0.20)
+    haven = pd.Series(0.0, idx).mask(last, -0.04).mask(last & crash, 1.2)
+    cal = catalog.rebalance_calendar(idx, "monthly")
+    near = catalog.evaluate(replace(TOY, w_grid=(0.01, 0.9)), core, haven, cal, mkt, bootstrap_paths=200)
+    far = catalog.evaluate(replace(TOY, w_grid=(0.9,)), core, haven, cal, mkt, bootstrap_paths=200)
+    assert near["w_star"] == 0.01 and catalog.COARSE not in near["notes"]
+    assert far["w_star"] == 0 and f"{catalog.COARSE}: w = 0.09 raises CAGR" in far["notes"]
+    bad = catalog.evaluate(replace(TOY, w_grid=(0.9,)), core, haven - 0.02 * last, cal, mkt, bootstrap_paths=200)
+    assert bad["w_star"] == 0 and catalog.COARSE not in bad["notes"]  # no weight helps: nothing to note
+
+
+def test_a_rejected_put_sleeve_is_compared_with_less_equity_at_its_own_weight():
+    c = replace(CANDIDATES["universa_model"], w_grid=(0.01, catalog.W_UNIVERSA))
+    s, cal = catalog.build_sleeve(c, MKT, None, CORE, 1.0)
+    row = catalog.evaluate(c, CORE, s, cal, MKT, dd_cap=0.05, bootstrap_paths=200)
+    assert row["w_star"] == 0 and np.isnan(row["w_cap"]) and row["w_twin"] == catalog.W_UNIVERSA
+    gap = backtest.dd_matched_cash_gap(row["_table"], row["_cash"], catalog.W_UNIVERSA)
+    assert gap != 0 and row["d_cagr_vs_dd_matched_cash_bp"] == pytest.approx(1e4 * gap, nan_ok=True)  # not 0 by design
+    assert "AQR twins at w = 0.0333" in row["notes"]
 
 
 def test_evaluate_short_or_crash_free_history_is_insufficient(monkeypatch):
@@ -394,6 +426,17 @@ def test_evaluate_short_or_crash_free_history_is_insufficient(monkeypatch):
     row = catalog.evaluate(TOY, core, _dominant(core), catalog.rebalance_calendar(mkt.index, "annual"), mkt,
                            bootstrap_paths=200)
     assert row["n_crashes_in_sample"] == 0 and row["verdict"] == "insufficient history"
+
+
+def test_evaluate_on_a_year_and_a_half_claims_no_odds_and_prints_no_nan():
+    core = CORE.loc["2018-06-01":"2019-11-29"]  # no full calendar year, one yearly rebalance
+    for key in ("universa_model", "put_spread"):
+        s, cal = catalog.build_sleeve(CANDIDATES[key], MKT, None, core, 1.0)
+        row = catalog.evaluate(CANDIDATES[key], core, s, cal, MKT, bootstrap_paths=200)
+        assert np.isnan(row["calm_year_bleed"]) and "nan" not in row["notes"]
+    toy = catalog.evaluate(TOY, core, _dominant(core), catalog.rebalance_calendar(core.index, "annual"), MKT,
+                           bootstrap_paths=200)
+    assert toy["w_star"] > 0 and np.isnan(toy["p_beat_10y"])  # two periods to resample: n/a, not 100%
 
 
 def test_evaluate_relever_is_labelled_and_raises_exposure():
@@ -590,6 +633,21 @@ def test_critic_view_beta_of_twice_the_market():
     assert v["sharpe"] == pytest.approx((2 * m).iloc[1:].mean() / (2 * m).iloc[1:].std() * np.sqrt(252), rel=1e-12)
 
 
+def test_critic_view_has_no_alpha_for_a_wiped_out_sleeve():
+    m = pd.Series(np.random.default_rng(6).normal(0.0003, 0.01, 600), pd.bdate_range("2015-01-01", periods=600))
+    m.iloc[0] = 0.0
+    s = (-40 * m).clip(lower=-0.9)  # like the Dao sleeve: all but gone within a year, wild days on what is left
+    v = catalog.critic_view(s, m, pd.Series(0.0, m.index))
+    assert v["cagr"] < -0.99 and np.isnan([v["alpha"], v["beta"]]).all() and np.isfinite(v["sharpe"])
+
+
+def test_events_calendar_without_rolls_bootstraps_calendar_years():
+    mkt, core = _history()
+    sleeve = pd.Series(np.random.default_rng(1).normal(0.0006, 0.012, len(core)), core.index)  # uncorrelated
+    row = catalog.evaluate(TOY, core, sleeve, pd.DatetimeIndex([]), mkt, bootstrap_paths=300)
+    assert row["w_star"] > 0 and 0 < row["p_beat_10y"] < 1  # the whole sample as one block could only say 0 or 1
+
+
 def test_critic_view_works_on_excess_returns_over_cash():
     idx = pd.date_range("2015-01-01", periods=600)  # calendar days: the same cash return every day
     m = pd.Series(np.random.default_rng(5).normal(0.0003, 0.01, 600), idx)
@@ -636,6 +694,16 @@ def test_return_on_premium_counts_row_zero_and_rebalance_day_purchases():
     r = pd.Series([0.0, 0.0, -1.0, 2.0, 0.0], idx)
     r.attrs = {"premium_paid": pd.Series([1.0, 0.0, 1.0, 0.0, 0.0], idx)}
     assert catalog.return_on_premium(r, rf0, reb) == pytest.approx(0.5, rel=1e-12)
+
+
+def test_return_on_premium_is_na_when_a_refill_buys_options_off_the_books():
+    dao = CANDIDATES["dao_ch9"]  # its own calendar refills on the roll days, where every purchase is counted
+    s, cal = catalog.build_sleeve(dao, MKT, None, CORE, 1.0)
+    assert -1.05 < catalog.return_on_premium(s, MKT["rf"], cal)
+    s, cal = catalog.build_sleeve(replace(dao, rebalance="annual"), MKT, None, CORE, 1.0)
+    assert np.isnan(catalog.return_on_premium(s, MKT["rf"], cal))  # the year-end refill tops up held puts
+    s, cal = catalog.build_sleeve(CANDIDATES["universa_model"], MKT, None, CORE, 1.0)  # sells its puts first
+    assert np.isfinite(catalog.return_on_premium(s, MKT["rf"], cal))
 
 
 def test_rank_orders_tiers_then_dcagr_and_drops_private_keys():
@@ -715,6 +783,15 @@ def test_shock_pnl_at_the_addendum_calm_day():
     # state away from the addendum (above), so a pricer change that drifts further fails here, not only the pin
     for v, want in zip(catalog.SHOCK_VIX, (-0.115, -0.083, -0.032)):
         assert pnl[v] == pytest.approx(want, abs=0.04), v
+
+
+def test_shock_pnl_follows_the_shifted_rolls():
+    w = catalog.W_UNIVERSA
+    for key in ("universa_model", "universa_2023"):  # a quarter-end harvest in the shock month took points off the second
+        base = catalog.shock_pnl(CANDIDATES[key], MKT, w)
+        for k in (5, 15):  # still one roll to the next
+            later = catalog.shock_pnl(CANDIDATES[key], MKT, w, pricing_kw={"offset_bdays": k})
+            assert later == pytest.approx(base, abs=0.004), (key, k)
 
 
 def test_shock_pnl_of_the_universa_preset():

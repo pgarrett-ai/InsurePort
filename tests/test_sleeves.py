@@ -628,6 +628,31 @@ def test_tsmom_long_then_flat():
     assert r.iloc[0] == 0 and r["2020-10-01"] == pytest.approx(0.10 / 360, abs=1e-15) and r["2020-10-02"] == 0
 
 
+def test_overlay_keeps_returns_off_the_panel_dates():
+    idx = pd.bdate_range("2019-01-01", periods=300)
+    mkt = pd.DataFrame({"spx": 3000.0, "spxtr": 3000.0, "vix": 15.0, "vix9d": 15.0, "vix3m": 15.0, "vix6m": 15.0,
+                        "vix1y": 15.0, "skew": 115.0, "rf": 0.0, "q": 0.0}, idx)
+    days = pd.date_range(idx[0], idx[-1])
+    r = pd.Series(0.001, days)  # earns every calendar day, weekends included
+    r.iloc[0] = 0.0
+    spec = OptionSpec((Leg("P", otm=0.05, tenor_months=1, hold_months=1),), mode="overlay", coverage=1e-9)
+    out = sleeves.option_sleeve(mkt, spec, underlying=r)
+    assert (1 + out["ret"]).prod() == pytest.approx((1 + r).prod(), rel=1e-6)
+
+
+def test_tsmom_signal_from_a_longer_history_has_no_cold_year():
+    idx = pd.bdate_range("2018-01-01", periods=600)
+    tr = pd.Series(100 * 1.001 ** np.arange(600), idx)  # rises every day: long from the first signal on
+    rf = pd.Series(0.01, idx)
+    cash = (1 + sleeves.cash_returns(rf)).cumprod()
+    signal = tr / tr.shift(252) - cash / cash.shift(252)
+    cut = idx[300:]
+    cold = sleeves.tsmom_sleeve(tr[cut], rf[cut])
+    warm = sleeves.tsmom_sleeve(tr[cut], rf[cut], excess=signal[cut])
+    assert (cold.iloc[1:250] < 1e-4).all()  # T-bills for a year
+    np.testing.assert_allclose(warm.iloc[1:], tr[cut].pct_change().iloc[1:], rtol=0, atol=1e-15)
+
+
 def test_universa_sleeve_builds_fast():
     rng = np.random.default_rng(7)
     n = 9000

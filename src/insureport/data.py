@@ -17,6 +17,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from insureport.portfolio import cash_returns
+
 log = logging.getLogger(__name__)
 
 CBOE_URL = "https://cdn.cboe.com/api/global/us_indices/daily_prices/{sym}_History.csv"
@@ -47,11 +49,11 @@ def _yf_download(tickers: list[str], start: str, field: str = "Close") -> pd.Dat
 
 
 def _http_text(url: str) -> str:
-    """SEAM. GET `url` (stdlib urllib, follows redirects) with a User-Agent and a 30 s timeout."""
+    """SEAM. GET `url` (stdlib urllib, follows redirects) with a 30 s timeout. No custom User-Agent: FRED never
+    answers "Mozilla/5.0 (...)" from a script, which left a first run without its required rf series."""
     if os.environ.get("INSUREPORT_OFFLINE") == "1":
         raise RuntimeError(f"INSUREPORT_OFFLINE=1: refusing GET {url}")
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (InsurePort research tool)"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with urllib.request.urlopen(urllib.request.Request(url), timeout=30) as resp:
         return resp.read().decode("utf-8-sig")
 
 
@@ -79,14 +81,15 @@ def parse_fred_csv(text: str, series_id: str) -> pd.Series:
 
 
 def _cached(source: str, key: str, fetch: Callable[[], pd.Series]) -> pd.Series:
-    """Series `key` from data_dir()/source/key.parquet (`^` stripped), refetched when older than 20 h.
+    """Series `key` from data_dir()/source/key.parquet, refetched when older than 20 h.
 
-    Duplicate dates keep the last value. An unreadable file counts as stale. An empty or failed
-    refresh never overwrites the cache: the stale data is returned with a warning, or an empty
-    float Series if there is none. If the cache cannot be written, the fresh data is returned.
+    Duplicate dates keep the last value. An unreadable file counts as stale. A failed, empty or truncated
+    refresh (a start over 7 days later, an earlier end or over 1% of the cached rows gone) never overwrites
+    the cache: the stale data is returned with a warning, or an empty float Series if there is none. If the
+    cache cannot be written, the fresh data is returned.
     """
     # ponytail: mtime staleness; per-series last-date checks if Yahoo backfills bite
-    path = data_dir() / source / f"{key.replace('^', '')}.parquet"
+    path = data_dir() / source / f"{key}.parquet"  # the ^ stays: GSPC is not ^GSPC
     old = None
     if path.exists():
         try:
@@ -101,6 +104,11 @@ def _cached(source: str, key: str, fetch: Callable[[], pd.Series]) -> pd.Series:
         s = s[~s.index.duplicated(keep="last")].sort_index()
         if s.empty:
             raise ValueError("empty response")
+        if old is not None and len(old) and (s.index[0] > old.index[0] + pd.Timedelta(days=7) or
+                                             s.index[-1] < old.index[-1] or
+                                             len(s.loc[: old.index[-1]]) < 0.99 * len(old)):
+            raise ValueError(f"truncated: {len(s)} rows {s.index[0]:%F}..{s.index[-1]:%F}, the cache has {len(old)} "
+                             f"from {old.index[0]:%F} to {old.index[-1]:%F}; delete {path} to accept it")
     except Exception as e:  # fail-soft: network, HTTP, parse errors alike
         if old is None:
             log.warning("%s/%s: fetch failed (%s); no cache, returning empty series", source, key, e)
@@ -147,8 +155,8 @@ def fred(series_id: str) -> pd.Series:
     return _cached("fred", series_id, lambda: parse_fred_csv(_http_text(FRED_URL.format(sid=series_id)), series_id))
 
 
-def load_market(start: str = "1990-01-01") -> pd.DataFrame:
-    """Daily market panel on ^GSPC trading days from `start`.
+def load_market(start: str = "1990-01-01", end: str | None = None) -> pd.DataFrame:
+    """Daily market panel on ^GSPC trading days from `start` (to `end`, default the latest).
 
     Columns: spx / spx_open / spxtr (S&P 500 close / open / total-return index), vix, vix9d, vix3m,
     vix6m, vix1y (Cboe VIX1Y, from 2007-01-03), skew, rf (DTB3 / 100, decimal), q (dividend yield),
@@ -156,7 +164,8 @@ def load_market(start: str = "1990-01-01") -> pd.DataFrame:
     reference) is not filled: a missing open stays NaN and sleeves use that row's close. Every
     non-SPX series is forward-filled at most 5 rows. q = ln(TR_t/TR_{t-252}) - ln(PX_t/PX_{t-252}) clipped to
     [0, 0.06], computed on full history so the lookback reaches before `start`; gaps in TR carry
-    the last q forward. ASSUMPTION: q = 0.03 until TR has 252 rows of history (TR starts 1988,
+    the last q forward. mom12 (sleeves.tsmom_sleeve's signal) is the trailing 252-row return of TR over
+    compounded T-bills, on full history too. ASSUMPTION: q = 0.03 until TR has 252 rows of history (TR starts 1988,
     so this only matters before 1989).
 
     Raises RuntimeError if spx, spxtr, vix, skew or rf has no data from `start`. Every other
@@ -190,7 +199,11 @@ def load_market(start: str = "1990-01-01") -> pd.DataFrame:
     # 2019-07-03 ^SP500TR print gives q = 0.0144 vs ~0.020 around it); take a rolling median or
     # filter reversals if pricing turns out sensitive.
     df["q"] = excess.clip(0, 0.06).ffill().fillna(0.03)
-    df = df[COLUMNS].loc[start:]
+    # the trend sleeve's signal, on full history like q: from `start` alone it would sit in T-bills for a year
+    cash = (1 + cash_returns(raw["rf"].reindex(idx).ffill()).fillna(0.0)).cumprod()
+    level = raw["spxtr"].reindex(idx).ffill()
+    df["mom12"] = level / level.shift(252) - cash / cash.shift(252)
+    df = df[[*COLUMNS, "mom12"]].loc[start:end]
 
     warnings = []
     for c in COLUMNS:
