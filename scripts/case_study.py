@@ -271,7 +271,7 @@ def robustness_table(rows: dict, paths: int = PATHS) -> pd.DataFrame:
 
 def decade_table(rows: dict) -> pd.DataFrame:
     """Experiment 6: dCAGR at w_eval per decade (backtest.subperiods, each decade from the previous one's last
-    close), in bp; NaN for a decade outside the sample."""
+    close), in bp; NaN for a decade with under a year in the sample."""
     recs = []
     for r in rows.values():
         w = w_eval(r)
@@ -595,7 +595,9 @@ def main() -> None:
           "Every w* of 0 was checked at a tenth of the candidate's smallest grid weight too. CAGR rises there for: "
           f"{', '.join(coarse) or 'none'}.")
     table("t03b_sleeve_scores", "sleeve scores at w_scores (w*, or the smallest grid weight), portfolio points",
-          sleeve_score_table(rows))
+          sleeve_score_table(rows), "shock20_pnl: an S&P 500 portfolio's P&L over a -20% month with VIX at "
+                                    f"{catalog.SHOCK_VIX[1]:g} after it, the same on every core; at 3.33% where the grid "
+                                    "holds it, else at w_scores.")
     ce = ce_table(rows)
     table("t03c_ce_plane", "the cost-effectiveness plane at w_eval: arithmetic cost, volatility tax saved, dCAGR", ce)
     table("t04_aqr", "the AQR tests: hold less equity at equal drawdown or equal CAGR; the critic's view", aqr_table(rows))
@@ -631,7 +633,8 @@ def main() -> None:
     # 6. robustness
     rob = robustness_table(rows)
     table("t06_robustness", "rolling 10-year win rate and block-bootstrap P(beat) at w_eval", rob)
-    table("t06b_decades", "dCAGR at w_eval by decade (bp/yr)", decade_table(rows))
+    table("t06b_decades", "dCAGR at w_eval by decade (bp/yr)", decade_table(rows),
+          "n/a: less than a year of the decade is in the sample.")
     off = offset_table(rows, cores, mkt, px, CANDIDATES)
     table("t06c_roll_offsets", "roll-offset sweep: dCAGR at w_eval with rolls k business days later (bp/yr)", off)
     table("t06d_book_bootstrap", "book bootstrap, insurance archetype: 25-year median dCAGR and P(beat) by mode",

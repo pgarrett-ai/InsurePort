@@ -181,6 +181,8 @@ Every w* of 0 was checked at a tenth of the candidate's smallest grid weight too
 
 ## t03b_sleeve_scores: sleeve scores at w_scores (w*, or the smallest grid weight), portfolio points
 
+shock20_pnl: an S&P 500 portfolio's P&L over a -20% month with VIX at 55 after it, the same on every core; at 3.33% where the grid holds it, else at w_scores.
+
 | core | candidate | w_scores | calm_year_bleed | crash_payoff_mean | crash_payoff_fast | crash_payoff_slow | avg_premium_yr | avg_coverage | attr_crash_bp | attr_noncrash_bp | shock20_pnl |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | spx | universa_model | 0.25% | -0.18% | 0.41% | 0.52% | 0.16% | 0.17% | 102.84% | +2 | -16 | -12.20% |
@@ -484,6 +486,8 @@ relever: 100% in the core at every rebalance and the sleeve on top, bought with 
 
 ## t06b_decades: dCAGR at w_eval by decade (bp/yr)
 
+n/a: less than a year of the decade is in the sample.
+
 | core | candidate | w_eval | d_1990s_bp | d_2000s_bp | d_2010s_bp | d_2020s_bp |
 |---|---|---|---|---|---|---|
 | spx | universa_model | 3.33% | -280 | -41 | -242 | -135 |
@@ -494,7 +498,7 @@ relever: 100% in the core at every rebalance and the sleeve on top, bought with 
 | spx | collar | 5.00% | -27 | +0 | -34 | -32 |
 | spx | pput_idx | 5.00% | -30 | +0 | -19 | -15 |
 | spx | pput3m_idx | 5.00% | n/a | -1 | -19 | -10 |
-| spx | cll_idx | 5.00% | n/a | +21 | -29 | -24 |
+| spx | cll_idx | 5.00% | n/a | n/a | -29 | -24 |
 | spx | vxth_idx | 10.00% | n/a | +52 | -46 | +39 |
 | spx | tail | 5.00% | n/a | n/a | -101 | -111 |
 | spx | tail_proxy | 5.00% | -107 | +59 | -99 | -123 |
@@ -504,7 +508,7 @@ relever: 100% in the core at every rebalance and the sleeve on top, bought with 
 | spx | ief | 5.00% | n/a | +25 | -42 | -79 |
 | spx | gold | 35.00% | n/a | +674 | -331 | +58 |
 | spx | trend | 65.00% | -12 | +356 | -180 | -181 |
-| spx | dbmf | 5.00% | n/a | n/a | -25 | -18 |
+| spx | dbmf | 5.00% | n/a | n/a | n/a | -18 |
 | spx | sixty_forty | 40.00% | -387 | +377 | -383 | -597 |
 | 6040 | universa_model | 3.33% | -267 | -88 | -232 | -118 |
 | 6040 | universa_2023 | 2.00% | -168 | -96 | -140 | -54 |
@@ -514,7 +518,7 @@ relever: 100% in the core at every rebalance and the sleeve on top, bought with 
 | 6040 | collar | 5.00% | -15 | -3 | -19 | -20 |
 | 6040 | pput_idx | 5.00% | -10 | -19 | -1 | +18 |
 | 6040 | pput3m_idx | 100.00% | n/a | -164 | -33 | +452 |
-| 6040 | cll_idx | 5.00% | n/a | +76 | -11 | +9 |
+| 6040 | cll_idx | 5.00% | n/a | n/a | -11 | +9 |
 | 6040 | vxth_idx | 100.00% | n/a | +79 | -119 | +694 |
 | 6040 | tail | 5.00% | n/a | n/a | -84 | -81 |
 | 6040 | tail_proxy | 5.00% | -89 | +20 | -84 | -92 |
@@ -524,7 +528,7 @@ relever: 100% in the core at every rebalance and the sleeve on top, bought with 
 | 6040 | ief | 5.00% | n/a | +8 | -27 | -47 |
 | 6040 | gold | 100.00% | n/a | +1606 | -711 | +675 |
 | 6040 | trend | 100.00% | +370 | +162 | +75 | +376 |
-| 6040 | dbmf | 60.00% | n/a | n/a | -37 | +71 |
+| 6040 | dbmf | 60.00% | n/a | n/a | n/a | +71 |
 | 6040 | sixty_forty | 40.00% | -241 | +186 | -251 | -339 |
 | tech | universa_model | 3.33% | -344 | +7 | -284 | -216 |
 | tech | universa_2023 | 2.00% | -237 | -121 | -183 | -112 |
@@ -534,7 +538,7 @@ relever: 100% in the core at every rebalance and the sleeve on top, bought with 
 | tech | collar | 5.00% | -38 | +2 | -44 | -45 |
 | tech | pput_idx | 5.00% | -108 | -71 | -82 | -103 |
 | tech | pput3m_idx | 5.00% | n/a | -122 | -82 | -96 |
-| tech | cll_idx | 5.00% | n/a | -1119 | -92 | -108 |
+| tech | cll_idx | 5.00% | n/a | n/a | -92 | -108 |
 | tech | vxth_idx | 5.00% | n/a | -37 | -84 | -80 |
 | tech | tail | 5.00% | n/a | n/a | -190 | -188 |
 | tech | tail_proxy | 5.00% | -186 | +44 | -161 | -201 |
@@ -544,7 +548,7 @@ relever: 100% in the core at every rebalance and the sleeve on top, bought with 
 | tech | ief | 5.00% | n/a | -55 | -103 | -159 |
 | tech | gold | 5.00% | n/a | +17 | -106 | -63 |
 | tech | trend | 5.00% | -81 | -30 | -74 | -91 |
-| tech | dbmf | 5.00% | n/a | n/a | -124 | -75 |
+| tech | dbmf | 5.00% | n/a | n/a | n/a | -75 |
 | tech | sixty_forty | 40.00% | -1047 | -180 | -892 | -1289 |
 
 ## t06c_roll_offsets: roll-offset sweep: dCAGR at w_eval with rolls k business days later (bp/yr)
@@ -779,4 +783,4 @@ universa_reported: self-reported, hypothetical, window-dependent. ours: universa
 
 ## Run
 
-Runtime 289 s. Figures (88): cs_01_cores_growth.png, cs_02_underwater_spx.png, cs_02_underwater_6040.png, cs_02_underwater_tech.png, cs_03_frontier_spx_universa_model.png, cs_03_frontier_spx_universa_2023.png, cs_03_frontier_spx_dao_ch9.png, cs_03_frontier_spx_put_spread.png, cs_03_frontier_spx_prot_put.png, cs_03_frontier_spx_collar.png, cs_03_frontier_spx_pput_idx.png, cs_03_frontier_spx_pput3m_idx.png, cs_03_frontier_spx_cll_idx.png, cs_03_frontier_spx_vxth_idx.png, cs_03_frontier_spx_tail.png, cs_03_frontier_spx_tail_proxy.png, cs_03_frontier_spx_tbills.png, cs_03_frontier_spx_ust10.png, cs_03_frontier_spx_tlt.png, cs_03_frontier_spx_ief.png, cs_03_frontier_spx_gold.png, cs_03_frontier_spx_trend.png, cs_03_frontier_spx_dbmf.png, cs_03_frontier_spx_sixty_forty.png, cs_03_frontier_6040_universa_model.png, cs_03_frontier_6040_universa_2023.png, cs_03_frontier_6040_dao_ch9.png, cs_03_frontier_6040_put_spread.png, cs_03_frontier_6040_prot_put.png, cs_03_frontier_6040_collar.png, cs_03_frontier_6040_pput_idx.png, cs_03_frontier_6040_pput3m_idx.png, cs_03_frontier_6040_cll_idx.png, cs_03_frontier_6040_vxth_idx.png, cs_03_frontier_6040_tail.png, cs_03_frontier_6040_tail_proxy.png, cs_03_frontier_6040_tbills.png, cs_03_frontier_6040_ust10.png, cs_03_frontier_6040_tlt.png, cs_03_frontier_6040_ief.png, cs_03_frontier_6040_gold.png, cs_03_frontier_6040_trend.png, cs_03_frontier_6040_dbmf.png, cs_03_frontier_6040_sixty_forty.png, cs_03_frontier_tech_universa_model.png, cs_03_frontier_tech_universa_2023.png, cs_03_frontier_tech_dao_ch9.png, cs_03_frontier_tech_put_spread.png, cs_03_frontier_tech_prot_put.png, cs_03_frontier_tech_collar.png, cs_03_frontier_tech_pput_idx.png, cs_03_frontier_tech_pput3m_idx.png, cs_03_frontier_tech_cll_idx.png, cs_03_frontier_tech_vxth_idx.png, cs_03_frontier_tech_tail.png, cs_03_frontier_tech_tail_proxy.png, cs_03_frontier_tech_tbills.png, cs_03_frontier_tech_ust10.png, cs_03_frontier_tech_tlt.png, cs_03_frontier_tech_ief.png, cs_03_frontier_tech_gold.png, cs_03_frontier_tech_trend.png, cs_03_frontier_tech_dbmf.png, cs_03_frontier_tech_sixty_forty.png, cs_04_ce_plane_spx.png, cs_04_ce_plane_weval_spx.png, cs_04_ce_plane_6040.png, cs_04_ce_plane_weval_6040.png, cs_04_ce_plane_tech.png, cs_04_ce_plane_weval_tech.png, cs_05_relever_spx_universa_model.png, cs_05_relever_spx_universa_2023.png, cs_05_relever_spx_dao_ch9.png, cs_05_relever_spx_put_spread.png, cs_05_relever_spx_prot_put.png, cs_05_relever_spx_collar.png, cs_06_rolling10.png, cs_06_pbeat10.png, cs_06_roll_offsets_spx.png, cs_07_regimes.png, cs_07_dice_cartoon.png, cs_07_crash_freq_cartoon.png, cs_08_tornado_dao_ch9.png, cs_08_tornado_universa_model.png, cs_09_replication_pput.png, cs_09_replication_pput3m.png, cs_09_replication_cll.png, cs_10_scenarios.png.
+Runtime 285 s. Figures (88): cs_01_cores_growth.png, cs_02_underwater_spx.png, cs_02_underwater_6040.png, cs_02_underwater_tech.png, cs_03_frontier_spx_universa_model.png, cs_03_frontier_spx_universa_2023.png, cs_03_frontier_spx_dao_ch9.png, cs_03_frontier_spx_put_spread.png, cs_03_frontier_spx_prot_put.png, cs_03_frontier_spx_collar.png, cs_03_frontier_spx_pput_idx.png, cs_03_frontier_spx_pput3m_idx.png, cs_03_frontier_spx_cll_idx.png, cs_03_frontier_spx_vxth_idx.png, cs_03_frontier_spx_tail.png, cs_03_frontier_spx_tail_proxy.png, cs_03_frontier_spx_tbills.png, cs_03_frontier_spx_ust10.png, cs_03_frontier_spx_tlt.png, cs_03_frontier_spx_ief.png, cs_03_frontier_spx_gold.png, cs_03_frontier_spx_trend.png, cs_03_frontier_spx_dbmf.png, cs_03_frontier_spx_sixty_forty.png, cs_03_frontier_6040_universa_model.png, cs_03_frontier_6040_universa_2023.png, cs_03_frontier_6040_dao_ch9.png, cs_03_frontier_6040_put_spread.png, cs_03_frontier_6040_prot_put.png, cs_03_frontier_6040_collar.png, cs_03_frontier_6040_pput_idx.png, cs_03_frontier_6040_pput3m_idx.png, cs_03_frontier_6040_cll_idx.png, cs_03_frontier_6040_vxth_idx.png, cs_03_frontier_6040_tail.png, cs_03_frontier_6040_tail_proxy.png, cs_03_frontier_6040_tbills.png, cs_03_frontier_6040_ust10.png, cs_03_frontier_6040_tlt.png, cs_03_frontier_6040_ief.png, cs_03_frontier_6040_gold.png, cs_03_frontier_6040_trend.png, cs_03_frontier_6040_dbmf.png, cs_03_frontier_6040_sixty_forty.png, cs_03_frontier_tech_universa_model.png, cs_03_frontier_tech_universa_2023.png, cs_03_frontier_tech_dao_ch9.png, cs_03_frontier_tech_put_spread.png, cs_03_frontier_tech_prot_put.png, cs_03_frontier_tech_collar.png, cs_03_frontier_tech_pput_idx.png, cs_03_frontier_tech_pput3m_idx.png, cs_03_frontier_tech_cll_idx.png, cs_03_frontier_tech_vxth_idx.png, cs_03_frontier_tech_tail.png, cs_03_frontier_tech_tail_proxy.png, cs_03_frontier_tech_tbills.png, cs_03_frontier_tech_ust10.png, cs_03_frontier_tech_tlt.png, cs_03_frontier_tech_ief.png, cs_03_frontier_tech_gold.png, cs_03_frontier_tech_trend.png, cs_03_frontier_tech_dbmf.png, cs_03_frontier_tech_sixty_forty.png, cs_04_ce_plane_spx.png, cs_04_ce_plane_weval_spx.png, cs_04_ce_plane_6040.png, cs_04_ce_plane_weval_6040.png, cs_04_ce_plane_tech.png, cs_04_ce_plane_weval_tech.png, cs_05_relever_spx_universa_model.png, cs_05_relever_spx_universa_2023.png, cs_05_relever_spx_dao_ch9.png, cs_05_relever_spx_put_spread.png, cs_05_relever_spx_prot_put.png, cs_05_relever_spx_collar.png, cs_06_rolling10.png, cs_06_pbeat10.png, cs_06_roll_offsets_spx.png, cs_07_regimes.png, cs_07_dice_cartoon.png, cs_07_crash_freq_cartoon.png, cs_08_tornado_dao_ch9.png, cs_08_tornado_universa_model.png, cs_09_replication_pput.png, cs_09_replication_pput3m.png, cs_09_replication_cll.png, cs_10_scenarios.png.

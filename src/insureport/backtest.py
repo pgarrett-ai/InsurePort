@@ -229,14 +229,16 @@ def subperiods(nav: pd.DataFrame, w: float, years: int = 10) -> pd.DataFrame:
     """CAGR of the NAV columns 0.0 and w over calendar blocks of `years` (decades by default: 1990-1999,
     ...), each block chained from the previous block's last NAV so the return across the boundary counts.
     Rows indexed by the block's first year: cagr_0, cagr_w and d_cagr = cagr_w - cagr_0 (metrics.cagr,
-    calendar days); a block with a single NAV row (the sample's first) is left out."""
+    calendar days); a block with less than about a year of the sample is left out: a few months annualized
+    say nothing about a decade."""
     block = nav.index.year // years * years
     rows = {}
     for b in np.unique(block):
         i = np.flatnonzero(block == b)
-        if i[-1] == 0:  # the sample's first row alone: no return to measure
+        part = nav[[0.0, w]].iloc[max(i[0] - 1, 0) : i[-1] + 1]
+        if (part.index[-1] - part.index[0]).days < 360:  # January's first to December's last trading day passes
             continue
-        g = metrics.cagr(nav[[0.0, w]].iloc[max(i[0] - 1, 0) : i[-1] + 1])
+        g = metrics.cagr(part)
         rows[int(b)] = {"cagr_0": g[0.0], "cagr_w": g[w], "d_cagr": g[w] - g[0.0]}
     out = pd.DataFrame.from_dict(rows, orient="index", columns=["cagr_0", "cagr_w", "d_cagr"])
     return out.rename_axis("start_year")

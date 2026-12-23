@@ -182,7 +182,8 @@ def test_build_sleeve_prices_with_the_deep_otm_spread(monkeypatch):
 
     def fake(panel, spec, **kw):
         seen.update(kw)
-        return pd.DataFrame({"ret": 0.0, "event": False, "premium_paid": 0.0, "coverage": 0.0}, index=panel.index)
+        return pd.DataFrame({"ret": 0.0, "event": False, "premium_paid": 0.0, "coverage": 0.0,
+                             "fallback_quotes": 0}, index=panel.index)
 
     monkeypatch.setattr(sleeves, "option_sleeve", fake)
     catalog.build_sleeve(CANDIDATES["universa_model"], MKT, None, CORE, 1.0)

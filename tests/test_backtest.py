@@ -304,13 +304,15 @@ def test_subperiods_chain_each_decade_from_the_last():
     idx = pd.to_datetime(["2009-06-30", "2009-12-31", "2019-12-31", "2020-12-31"])
     nav = pd.DataFrame({0.0: [1.0, 1.1, 2.2, 2.2], 0.05: [1.0, 1.0, 3.0, 2.7]}, idx)
     out = backtest.subperiods(nav, 0.05)
-    assert out.index.tolist() == [2000, 2010, 2020] and list(out.columns) == ["cagr_0", "cagr_w", "d_cagr"]
+    assert out.index.tolist() == [2010, 2020] and list(out.columns) == ["cagr_0", "cagr_w", "d_cagr"]
     # the 2010s run from the 2009 year-end NAV (chained), not from their own first row
     t = (idx[2] - idx[1]).days / 365.25
     np.testing.assert_allclose(out.loc[2010, ["cagr_0", "cagr_w"]], [2 ** (1 / t) - 1, 3 ** (1 / t) - 1], rtol=1e-12)
     np.testing.assert_allclose(out.loc[2020, ["cagr_0", "cagr_w"]], [0.0, 0.9 ** (365.25 / 366) - 1], atol=1e-15)
-    assert out.loc[2000, "d_cagr"] == pytest.approx(1 - 1.1 ** (365.25 / 184), rel=1e-12)  # flat w vs 1.1x
-    assert backtest.subperiods(nav.iloc[1:], 0.05).index.tolist() == [2010, 2020]  # a lone first row: no 2000s
+    # half of 2009 is no 2000s, nor is a lone first row; a calendar year's first to last trading day is enough
+    assert backtest.subperiods(nav.iloc[1:], 0.05).index.tolist() == [2010, 2020]
+    year = nav.set_axis(pd.to_datetime(["2009-01-02", "2009-12-31", "2019-12-31", "2020-12-31"]))
+    assert backtest.subperiods(year, 0.05).index.tolist() == [2000, 2010, 2020]
 
 
 def test_tornado_rows_take_each_parameters_extremes_minus_the_base():

@@ -329,7 +329,7 @@ def build_sleeve(
       (underlying core_r) and options on coverage = beta_down (ValueError unless > 0). The composite's
       cash earns TAIL_BOND x the par-bond proxy on its source's yields (DGS10, carried onto the panel's
       dates) + the rest T-bills (option_sleeve's carry), less TAIL_FEE accrued on calendar days / 365. The
-      returned series carries attrs premium_paid and coverage (the sleeve's columns, coverage marked daily;
+      returned series carries attrs premium_paid, coverage and fallback_quotes (the sleeve's columns, daily;
       strip them before arithmetic).
       Calendar: rebalance_calendar on the panel, with the sleeve's event dates for "events".
     - index: the level's pct change (first row 0), from replicate.SPLICES' date for CLL.
@@ -359,7 +359,7 @@ def build_sleeve(
         r.attrs = {}
         if carry is not None:
             r -= TAIL_FEE * span.index.to_series().diff().dt.days.fillna(0) / 365
-        r.attrs = {"premium_paid": df["premium_paid"], "coverage": df["coverage"]}
+        r.attrs = {k: df[k] for k in ("premium_paid", "coverage", "fallback_quotes")}
         return r, rebalance_calendar(span.index, c.rebalance, span.index[df["event"].to_numpy()])
     if c.kind in ("index", "etf"):  # a level: its first return (NaN) is the 0 placeholder
         lvl = _series(c.source, mkt, px).dropna()
@@ -507,7 +507,7 @@ def return_on_premium(sleeve_r: pd.Series, rf: pd.Series, rebalance: pd.Datetime
 def shock_pnl(
     c: Candidate, mkt: pd.DataFrame, w: float, *, equity: float | None = None, pricing_kw: dict | None = None,
 ) -> dict[float, float]:
-    """Portfolio P&L over a one-month S&P 500 fall of SHOCK (-20%) for a put preset (any candidate with a
+    """P&L of an S&P 500 portfolio over a one-month fall of SHOCK (-20%) for a put preset (any candidate with a
     spec) at weight w, by the VIX level reached (SHOCK_VIX): equity x SHOCK + w x the sleeve's return from
     one roll to the next, equity the S&P 500 weight (1 - w by default, the carve-out; 1 under relever
     funding). The addendum (section 3) asks for this next to every put preset.
@@ -767,7 +767,7 @@ def evaluate(
     if c.spec is not None:
         shock = shock_pnl(c, mkt, w_p, equity=1.0 if funding == "relever" else None, pricing_kw=pricing_kw)
         shock20 = shock[SHOCK_VIX[1]]
-        notes.append(f"-20% month at w = {w_p:g}: P&L " + " / ".join(f"{p:+.1%}" for p in shock.values())
+        notes.append(f"-20% month at w = {w_p:g} on an S&P 500 core: P&L " + " / ".join(f"{p:+.1%}" for p in shock.values())
                      + " with VIX " + " / ".join(f"{v:g}" for v in shock) + " after it")
     if c.kind == "option" and c.spec.mode == "premium":
         bleed_p = calm_year_bleed(nav[w_p], nav[0.0], spx_annual)
