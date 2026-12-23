@@ -28,7 +28,7 @@ w* = the CAGR-maximizing sleeve weight (no cap); dCAGR = CAGR at w* minus the co
 |---|---|---|---|---|---|---|---|---|---|---|
 | universa_model | insurance | 0.00% | +0 | not cost-effective | 0.00% | +0 | not cost-effective | 0.00% | +0 | not cost-effective |
 | universa_2023 | insurance | 0.00% | +0 | not cost-effective | 0.00% | +0 | not cost-effective | 0.00% | +0 | not cost-effective |
-| dao_ch9 | insurance | 0.00% | +0 | not cost-effective | 0.00% | +0 | not cost-effective | 0.00% | +0 | not cost-effective |
+| dao_ch9 | insurance | 0.10% | +8 | cost-effective (fragile) | 0.00% | +0 | not cost-effective | 0.05% | +4 | cost-effective (fragile) |
 | put_spread | insurance | 0.00% | +0 | not cost-effective | 0.00% | +0 | not cost-effective | 0.00% | +0 | not cost-effective |
 | prot_put | insurance | 0.00% | +0 | not cost-effective | 0.00% | +0 | not cost-effective | 0.00% | +0 | not cost-effective |
 | collar | insurance | 0.00% | +0 | not cost-effective | 0.00% | +0 | not cost-effective | 0.00% | +0 | not cost-effective |
@@ -114,11 +114,13 @@ w* = the CAGR-maximizing sleeve weight (no cap); dCAGR = CAGR at w* minus the co
 
 ## t03_frontiers: frontiers at w* (and w_cap under the 30% drawdown cap)
 
+Every w* of 0 was checked at a tenth of the candidate's smallest grid weight too. CAGR rises there for: none.
+
 | core | candidate | archetype | years | w_star | w_cap | cagr_unhedged | cagr_star | d_cagr_bp | arith_cost_bp | vol_tax_saved_bp | maxdd_unhedged | maxdd_star | d_cagr_p50_bp | verdict | robustness |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | spx | universa_model | insurance | 36.8 | 0.00% | n/a | 10.93% | 10.93% | +0 | +0 | +0 | -55.25% | -55.25% | +0 | not cost-effective | not run |
 | spx | universa_2023 | insurance | 36.8 | 0.00% | n/a | 10.93% | 10.93% | +0 | +0 | +0 | -55.25% | -55.25% | +0 | not cost-effective | not run |
-| spx | dao_ch9 | insurance | 36.8 | 0.00% | n/a | 10.93% | 10.93% | +0 | +0 | +0 | -55.25% | -55.25% | +0 | not cost-effective | not run |
+| spx | dao_ch9 | insurance | 36.8 | 0.10% | n/a | 10.93% | 11.01% | +8 | +8 | -1 | -55.25% | -52.07% | +9 | cost-effective (fragile) | rolling10 pass, since2015 pass, ex_best_crash_year fail, crash_edge_-10% pass, crash_edge_-20% pass, roll_offsets fail, mid_fills pass, wing_z_cap pass |
 | spx | put_spread | insurance | 36.8 | 0.00% | n/a | 10.93% | 10.93% | +0 | +0 | +0 | -55.25% | -55.25% | +0 | not cost-effective | not run |
 | spx | prot_put | insurance | 36.8 | 0.00% | n/a | 10.93% | 10.93% | +0 | +0 | +0 | -55.25% | -55.25% | +0 | not cost-effective | not run |
 | spx | collar | insurance | 36.8 | 0.00% | n/a | 10.93% | 10.93% | +0 | +0 | +0 | -55.25% | -55.25% | +0 | not cost-effective | not run |
@@ -138,7 +140,7 @@ w* = the CAGR-maximizing sleeve weight (no cap); dCAGR = CAGR at w* minus the co
 | spx | sixty_forty | baseline | 36.8 | 0.00% | n/a | 10.93% | 10.93% | +0 | +0 | +0 | -55.25% | -55.25% | +0 | not cost-effective | not run |
 | 6040 | universa_model | insurance | 36.8 | 0.00% | 1.00% | 8.80% | 8.80% | +0 | +0 | +0 | -32.54% | -32.54% | +0 | not cost-effective | not run |
 | 6040 | universa_2023 | insurance | 36.8 | 0.00% | n/a | 8.80% | 8.80% | +0 | +0 | +0 | -32.54% | -32.54% | +0 | not cost-effective | not run |
-| 6040 | dao_ch9 | insurance | 36.8 | 0.00% | 0.25% | 8.80% | 8.80% | +0 | +0 | +0 | -32.54% | -32.54% | +0 | not cost-effective | not run |
+| 6040 | dao_ch9 | insurance | 36.8 | 0.00% | 0.10% | 8.80% | 8.80% | +0 | +0 | +0 | -32.54% | -32.54% | +0 | not cost-effective | not run |
 | 6040 | put_spread | insurance | 36.8 | 0.00% | 2.75% | 8.80% | 8.80% | +0 | +0 | +0 | -32.54% | -32.54% | +0 | not cost-effective | not run |
 | 6040 | prot_put | insurance | 36.8 | 0.00% | 30.00% | 8.80% | 8.80% | +0 | +0 | +0 | -32.54% | -32.54% | +0 | not cost-effective | not run |
 | 6040 | collar | insurance | 36.8 | 0.00% | 20.00% | 8.80% | 8.80% | +0 | +0 | +0 | -32.54% | -32.54% | +0 | not cost-effective | not run |
@@ -158,7 +160,7 @@ w* = the CAGR-maximizing sleeve weight (no cap); dCAGR = CAGR at w* minus the co
 | 6040 | sixty_forty | baseline | 36.8 | 0.00% | 40.00% | 8.80% | 8.80% | +0 | +0 | +0 | -32.54% | -32.54% | +0 | not cost-effective | not run |
 | tech | universa_model | insurance | 36.8 | 0.00% | n/a | 29.62% | 29.62% | +0 | +0 | +0 | -64.23% | -64.23% | +0 | not cost-effective | not run |
 | tech | universa_2023 | insurance | 36.8 | 0.00% | n/a | 29.62% | 29.62% | +0 | +0 | +0 | -64.23% | -64.23% | +0 | not cost-effective | not run |
-| tech | dao_ch9 | insurance | 36.8 | 0.00% | n/a | 29.62% | 29.62% | +0 | +0 | +0 | -64.23% | -64.23% | +0 | not cost-effective | not run |
+| tech | dao_ch9 | insurance | 36.8 | 0.05% | n/a | 29.62% | 29.65% | +4 | +9 | -5 | -64.23% | -62.84% | +4 | cost-effective (fragile) | rolling10 pass, since2015 pass, ex_best_crash_year fail, crash_edge_-10% pass, crash_edge_-20% pass, roll_offsets fail, mid_fills pass, wing_z_cap pass |
 | tech | put_spread | insurance | 36.8 | 0.00% | n/a | 29.62% | 29.62% | +0 | +0 | +0 | -64.23% | -64.23% | +0 | not cost-effective | not run |
 | tech | prot_put | insurance | 36.8 | 0.00% | n/a | 29.62% | 29.62% | +0 | +0 | +0 | -64.23% | -64.23% | +0 | not cost-effective | not run |
 | tech | collar | insurance | 36.8 | 0.00% | n/a | 29.62% | 29.62% | +0 | +0 | +0 | -64.23% | -64.23% | +0 | not cost-effective | not run |
@@ -182,8 +184,8 @@ w* = the CAGR-maximizing sleeve weight (no cap); dCAGR = CAGR at w* minus the co
 | core | candidate | w_scores | calm_year_bleed | crash_payoff_mean | crash_payoff_fast | crash_payoff_slow | avg_premium_yr | avg_coverage | attr_crash_bp | attr_noncrash_bp | shock20_pnl |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | spx | universa_model | 0.25% | -0.18% | 0.41% | 0.52% | 0.16% | 0.17% | 102.84% | +2 | -16 | -12.20% |
-| spx | universa_2023 | 2.00% | -1.46% | 3.12% | 4.28% | 0.43% | 1.43% | 740.85% | +3 | -134 | -15.58% |
-| spx | dao_ch9 | 0.25% | 0.00% | 6.21% | 7.98% | 2.08% | 3.00% | 896.95% | +25 | +0 | -15.20% |
+| spx | universa_2023 | 2.00% | -1.46% | 3.12% | 4.28% | 0.43% | 1.43% | 740.85% | +3 | -134 | -15.31% |
+| spx | dao_ch9 | 0.10% | 0.01% | 2.49% | 3.20% | 0.85% | 1.20% | 358.63% | +10 | +1 | -18.08% |
 | spx | put_spread | 0.25% | -0.16% | 0.18% | 0.19% | 0.15% | 0.17% | 4.35% | +1 | -15 | -15.32% |
 | spx | prot_put | 5.00% | -0.31% | 0.38% | 0.40% | 0.35% | 0.46% | 4.95% | +2 | -28 | -19.29% |
 | spx | collar | 5.00% | -0.34% | 0.61% | 0.63% | 0.57% | 0.37% | 4.90% | +4 | -31 | -19.28% |
@@ -202,8 +204,8 @@ w* = the CAGR-maximizing sleeve weight (no cap); dCAGR = CAGR at w* minus the co
 | spx | dbmf | 5.00% | -0.91% | 1.58% | 0.97% | 2.81% | n/a | 5.10% | +33 | -76 | n/a |
 | spx | sixty_forty | 40.00% | -4.31% | 11.61% | 8.82% | 18.10% | n/a | 39.40% | +100 | -394 | n/a |
 | 6040 | universa_model | 0.25% | -0.17% | 0.40% | 0.52% | 0.13% | 0.17% | 104.48% | +1 | -15 | -12.20% |
-| 6040 | universa_2023 | 2.00% | -1.37% | 2.91% | 4.11% | 0.11% | 1.43% | 745.07% | +1 | -125 | -15.58% |
-| 6040 | dao_ch9 | 0.25% | -0.35% | 6.56% | 8.22% | 2.68% | 3.00% | 897.52% | +30 | -32 | -15.20% |
+| 6040 | universa_2023 | 2.00% | -1.37% | 2.91% | 4.11% | 0.11% | 1.43% | 745.07% | +1 | -125 | -15.31% |
+| 6040 | dao_ch9 | 0.05% | -0.07% | 1.32% | 1.65% | 0.55% | 0.60% | 179.39% | +6 | -6 | -19.04% |
 | 6040 | put_spread | 0.25% | -0.15% | 0.16% | 0.18% | 0.13% | 0.17% | 4.42% | +1 | -14 | -15.32% |
 | 6040 | prot_put | 5.00% | -0.17% | 0.22% | 0.22% | 0.22% | 0.25% | 2.68% | +1 | -15 | -19.29% |
 | 6040 | collar | 5.00% | -0.19% | 0.36% | 0.35% | 0.39% | 0.20% | 2.66% | +2 | -17 | -19.28% |
@@ -222,8 +224,8 @@ w* = the CAGR-maximizing sleeve weight (no cap); dCAGR = CAGR at w* minus the co
 | 6040 | dbmf | 60.00% | -6.02% | 13.63% | 4.57% | 31.73% | n/a | 60.58% | +387 | -502 | n/a |
 | 6040 | sixty_forty | 40.00% | -2.52% | 7.41% | 5.01% | 13.02% | n/a | 39.59% | +60 | -230 | n/a |
 | tech | universa_model | 0.25% | -0.25% | 0.41% | 0.46% | 0.28% | 0.16% | 97.81% | +2 | -23 | -12.20% |
-| tech | universa_2023 | 2.00% | -2.33% | 3.02% | 4.00% | 0.74% | 1.41% | 724.41% | +5 | -213 | -15.58% |
-| tech | dao_ch9 | 0.25% | 0.35% | 6.29% | 7.96% | 2.40% | 3.00% | 891.32% | +18 | +32 | -15.20% |
+| tech | universa_2023 | 2.00% | -2.33% | 3.02% | 4.00% | 0.74% | 1.41% | 724.41% | +5 | -213 | -15.31% |
+| tech | dao_ch9 | 0.05% | 0.08% | 1.26% | 1.59% | 0.49% | 0.60% | 178.17% | +4 | +7 | -19.04% |
 | tech | put_spread | 0.25% | -0.23% | 0.18% | 0.18% | 0.19% | 0.16% | 4.11% | +1 | -21 | -15.32% |
 | tech | prot_put | 5.00% | -0.47% | 0.45% | 0.46% | 0.41% | 0.54% | 5.72% | +2 | -43 | -19.29% |
 | tech | collar | 5.00% | -0.50% | 0.70% | 0.72% | 0.67% | 0.43% | 5.57% | +4 | -46 | -19.28% |
@@ -248,7 +250,7 @@ w* = the CAGR-maximizing sleeve weight (no cap); dCAGR = CAGR at w* minus the co
 |---|---|---|---|---|---|---|
 | spx | universa_model | not cost-effective | 3.33% | -196 | +25 | -172 |
 | spx | universa_2023 | not cost-effective | 2.00% | -129 | +11 | -119 |
-| spx | dao_ch9 | not cost-effective | 0.50% | +32 | -116 | -85 |
+| spx | dao_ch9 | cost-effective (fragile) | 0.10% | +8 | -1 | +8 |
 | spx | put_spread | not cost-effective | 0.25% | -14 | +2 | -12 |
 | spx | prot_put | not cost-effective | 5.00% | -26 | +4 | -22 |
 | spx | collar | not cost-effective | 5.00% | -26 | +5 | -22 |
@@ -288,7 +290,7 @@ w* = the CAGR-maximizing sleeve weight (no cap); dCAGR = CAGR at w* minus the co
 | 6040 | sixty_forty | not cost-effective | 40.00% | -163 | +23 | -141 |
 | tech | universa_model | not cost-effective | 3.33% | -278 | +75 | -204 |
 | tech | universa_2023 | not cost-effective | 2.00% | -204 | +39 | -167 |
-| tech | dao_ch9 | not cost-effective | 0.50% | +75 | -190 | -117 |
+| tech | dao_ch9 | cost-effective (fragile) | 0.05% | +9 | -5 | +4 |
 | tech | put_spread | not cost-effective | 0.25% | -20 | +5 | -15 |
 | tech | prot_put | not cost-effective | 5.00% | -40 | +10 | -31 |
 | tech | collar | not cost-effective | 5.00% | -41 | +12 | -29 |
@@ -313,7 +315,7 @@ w* = the CAGR-maximizing sleeve weight (no cap); dCAGR = CAGR at w* minus the co
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | spx | universa_model | 0.00% | n/a | 3.33% | -78 | 24.65% | -43.48% | -5.37% | no | -59.72% | -0.209 | 9.57% | -4.03 |
 | spx | universa_2023 | 0.00% | n/a | 2.00% | -90 | 16.61% | -48.05% | -5.48% | no | -43.90% | -0.205 | 6.75% | -3.01 |
-| spx | dao_ch9 | 0.00% | n/a | 0.50% | +24 | 12.28% | -49.99% | 1.50% | yes | -100.00% | 0.157 | n/a | n/a |
+| spx | dao_ch9 | 0.10% | n/a | 0.10% | +60 | n/a | n/a | n/a | yes | -100.00% | 0.157 | n/a | n/a |
 | spx | put_spread | 0.00% | n/a | 0.25% | -8 | 1.81% | -54.43% | -0.57% | no | -49.18% | -0.914 | -31.01% | -2.47 |
 | spx | prot_put | 0.00% | n/a | 5.00% | -13 | 3.27% | -53.89% | -0.78% | no | 6.20% | 0.316 | -1.91% | 0.65 |
 | spx | collar | 0.00% | n/a | 5.00% | -3 | 3.18% | -53.93% | -0.19% | no | 6.05% | 0.349 | -0.67% | 0.467 |
@@ -333,7 +335,7 @@ w* = the CAGR-maximizing sleeve weight (no cap); dCAGR = CAGR at w* minus the co
 | spx | sixty_forty | 0.00% | n/a | 40.00% | +115 | 28.08% | -41.72% | 7.98% | yes | 4.99% | 0.382 | 2.26% | -0.00163 |
 | 6040 | universa_model | 0.00% | 1.00% | 1.00% | -5 | 9.62% | -29.58% | -0.28% | no | -59.72% | -0.209 | 9.57% | -4.03 |
 | 6040 | universa_2023 | 0.00% | n/a | 2.00% | -83 | 20.71% | -26.27% | -4.40% | no | -43.90% | -0.205 | 6.75% | -3.01 |
-| 6040 | dao_ch9 | 0.00% | 0.25% | 0.25% | +122 | 7.11% | -30.40% | 6.68% | yes | -100.00% | 0.157 | n/a | n/a |
+| 6040 | dao_ch9 | 0.00% | 0.10% | 0.10% | +72 | 1.29% | -32.15% | 3.89% | yes | -100.00% | 0.157 | n/a | n/a |
 | 6040 | put_spread | 0.00% | 2.75% | 2.75% | -86 | 24.08% | -25.00% | -4.80% | no | -49.18% | -0.914 | -31.01% | -2.47 |
 | 6040 | prot_put | 0.00% | 30.00% | 30.00% | -32 | 14.05% | -28.27% | -1.73% | no | 6.11% | 0.432 | -0.01% | 0.38 |
 | 6040 | collar | 0.00% | 20.00% | 20.00% | +10 | 9.47% | -29.68% | 0.53% | yes | 6.02% | 0.483 | 0.67% | 0.287 |
@@ -353,7 +355,7 @@ w* = the CAGR-maximizing sleeve weight (no cap); dCAGR = CAGR at w* minus the co
 | 6040 | sixty_forty | 0.00% | 40.00% | 40.00% | +93 | 25.13% | -24.66% | 5.27% | yes | 4.99% | 0.382 | 2.26% | -0.00163 |
 | tech | universa_model | 0.00% | n/a | 3.33% | +108 | 10.02% | -57.84% | 3.21% | yes | -59.72% | -0.209 | 9.57% | -4.03 |
 | tech | universa_2023 | 0.00% | n/a | 2.00% | +8 | 7.06% | -60.90% | 0.15% | yes | -43.90% | -0.205 | 6.75% | -3.01 |
-| tech | dao_ch9 | 0.00% | n/a | 0.50% | +381 | 4.67% | -62.17% | 7.18% | yes | -100.00% | 0.157 | n/a | n/a |
+| tech | dao_ch9 | 0.05% | n/a | 0.05% | +83 | n/a | n/a | n/a | yes | -100.00% | 0.157 | n/a | n/a |
 | tech | put_spread | 0.00% | n/a | 0.25% | -4 | 0.77% | -63.74% | -0.14% | no | -49.18% | -0.914 | -31.01% | -2.47 |
 | tech | prot_put | 0.00% | n/a | 5.00% | +16 | 1.23% | -63.69% | 0.27% | yes | 23.12% | 0.867 | 13.42% | 0.818 |
 | tech | collar | 0.00% | n/a | 5.00% | +33 | 1.17% | -63.72% | 0.58% | yes | 22.98% | 0.922 | 14.72% | 0.613 |
@@ -382,8 +384,8 @@ relever: the core levered to 1 / (1 - w) at rf + 50 bp, so the core stays 100% a
 | spx | universa_model | relever | 0.00% | 1 | 10.93% | +0 | -55.25% | 3.33% | -77 | no | not cost-effective |
 | spx | universa_2023 | carve_out | 0.00% | 1 | 10.93% | +0 | -55.25% | 2.00% | -90 | no | not cost-effective |
 | spx | universa_2023 | relever | 0.00% | 1 | 10.93% | +0 | -55.25% | 2.00% | -92 | no | not cost-effective |
-| spx | dao_ch9 | carve_out | 0.00% | 1 | 10.93% | +0 | -55.25% | 0.50% | +24 | yes | not cost-effective |
-| spx | dao_ch9 | relever | 0.00% | 1 | 10.93% | +0 | -55.25% | 0.50% | +24 | yes | not cost-effective |
+| spx | dao_ch9 | carve_out | 0.10% | 1 | 11.01% | +8 | -52.07% | 0.10% | +60 | yes | cost-effective (fragile) |
+| spx | dao_ch9 | relever | 0.10% | 1 | 11.02% | +8 | -52.12% | 0.10% | +59 | yes | cost-effective (fragile) |
 | spx | put_spread | carve_out | 0.00% | 1 | 10.93% | +0 | -55.25% | 0.25% | -8 | no | not cost-effective |
 | spx | put_spread | relever | 0.00% | 1 | 10.93% | +0 | -55.25% | 0.25% | -8 | no | not cost-effective |
 | spx | prot_put | carve_out | 0.00% | 1 | 10.93% | +0 | -55.25% | 5.00% | -13 | no | not cost-effective |
@@ -394,8 +396,8 @@ relever: the core levered to 1 / (1 - w) at rf + 50 bp, so the core stays 100% a
 | 6040 | universa_model | relever | 0.00% | 1 | 8.80% | +0 | -32.54% | 1.25% | -7 | no | not cost-effective |
 | 6040 | universa_2023 | carve_out | 0.00% | 1 | 8.80% | +0 | -32.54% | 2.00% | -83 | no | not cost-effective |
 | 6040 | universa_2023 | relever | 0.00% | 1 | 8.80% | +0 | -32.54% | 2.00% | -85 | no | not cost-effective |
-| 6040 | dao_ch9 | carve_out | 0.00% | 1 | 8.80% | +0 | -32.54% | 0.25% | +122 | yes | not cost-effective |
-| 6040 | dao_ch9 | relever | 0.00% | 1 | 8.80% | +0 | -32.54% | 0.25% | +122 | yes | not cost-effective |
+| 6040 | dao_ch9 | carve_out | 0.00% | 1 | 8.80% | +0 | -32.54% | 0.10% | +72 | yes | not cost-effective |
+| 6040 | dao_ch9 | relever | 0.00% | 1 | 8.80% | +0 | -32.54% | 0.10% | +72 | yes | not cost-effective |
 | 6040 | put_spread | carve_out | 0.00% | 1 | 8.80% | +0 | -32.54% | 2.75% | -86 | no | not cost-effective |
 | 6040 | put_spread | relever | 0.00% | 1 | 8.80% | +0 | -32.54% | 3.75% | -118 | no | not cost-effective |
 | 6040 | prot_put | carve_out | 0.00% | 1 | 8.80% | +0 | -32.54% | 30.00% | -32 | no | not cost-effective |
@@ -406,8 +408,8 @@ relever: the core levered to 1 / (1 - w) at rf + 50 bp, so the core stays 100% a
 | tech | universa_model | relever | 0.00% | 1 | 29.62% | +0 | -64.23% | 3.33% | +132 | yes | not cost-effective |
 | tech | universa_2023 | carve_out | 0.00% | 1 | 29.62% | +0 | -64.23% | 2.00% | +8 | yes | not cost-effective |
 | tech | universa_2023 | relever | 0.00% | 1 | 29.62% | +0 | -64.23% | 2.00% | +13 | yes | not cost-effective |
-| tech | dao_ch9 | carve_out | 0.00% | 1 | 29.62% | +0 | -64.23% | 0.50% | +381 | yes | not cost-effective |
-| tech | dao_ch9 | relever | 0.00% | 1 | 29.62% | +0 | -64.23% | 0.50% | +384 | yes | not cost-effective |
+| tech | dao_ch9 | carve_out | 0.05% | 1 | 29.65% | +4 | -62.84% | 0.05% | +83 | yes | cost-effective (fragile) |
+| tech | dao_ch9 | relever | 0.10% | 1 | 29.67% | +5 | -61.50% | 0.10% | +159 | yes | cost-effective (fragile) |
 | tech | put_spread | carve_out | 0.00% | 1 | 29.62% | +0 | -64.23% | 0.25% | -4 | no | not cost-effective |
 | tech | put_spread | relever | 0.00% | 1 | 29.62% | +0 | -64.23% | 0.25% | -1 | no | not cost-effective |
 | tech | prot_put | carve_out | 0.00% | 1 | 29.62% | +0 | -64.23% | 5.00% | +16 | yes | not cost-effective |
@@ -421,7 +423,7 @@ relever: the core levered to 1 / (1 - w) at rf + 50 bp, so the core stays 100% a
 |---|---|---|---|---|---|---|
 | spx | universa_model | 3.33% | 0.56% | 13.30% | 4.25% | 0.95% |
 | spx | universa_2023 | 2.00% | 0.16% | 2.95% | 0.95% | 0.00% |
-| spx | dao_ch9 | 0.50% | 35.83% | 24.65% | 28.65% | 37.55% |
+| spx | dao_ch9 | 0.10% | 57.20% | 24.65% | 33.60% | 44.15% |
 | spx | put_spread | 0.25% | 0.00% | 1.70% | 0.10% | 0.05% |
 | spx | prot_put | 5.00% | 0.01% | 13.75% | 6.10% | 2.30% |
 | spx | collar | 5.00% | 9.06% | 15.70% | 8.30% | 3.50% |
@@ -461,7 +463,7 @@ relever: the core levered to 1 / (1 - w) at rf + 50 bp, so the core stays 100% a
 | 6040 | sixty_forty | 40.00% | 17.13% | 24.30% | 15.35% | 7.30% |
 | tech | universa_model | 3.33% | 20.43% | 13.25% | 17.90% | 6.45% |
 | tech | universa_2023 | 2.00% | 0.10% | 1.50% | 0.25% | 0.00% |
-| tech | dao_ch9 | 0.50% | 39.33% | 24.65% | 28.60% | 33.90% |
+| tech | dao_ch9 | 0.05% | 57.66% | 24.65% | 34.65% | 44.70% |
 | tech | put_spread | 0.25% | 0.00% | 7.00% | 1.05% | 0.05% |
 | tech | prot_put | 5.00% | 0.01% | 13.15% | 5.40% | 2.05% |
 | tech | collar | 5.00% | 10.65% | 15.60% | 8.95% | 3.45% |
@@ -486,7 +488,7 @@ relever: the core levered to 1 / (1 - w) at rf + 50 bp, so the core stays 100% a
 |---|---|---|---|---|---|---|
 | spx | universa_model | 3.33% | -280 | -41 | -242 | -135 |
 | spx | universa_2023 | 2.00% | -178 | -81 | -148 | -55 |
-| spx | dao_ch9 | 0.50% | -546 | -3 | -419 | +1012 |
+| spx | dao_ch9 | 0.10% | -111 | +10 | -84 | +319 |
 | spx | put_spread | 0.25% | -18 | -5 | -14 | -12 |
 | spx | prot_put | 5.00% | -36 | -10 | -25 | -20 |
 | spx | collar | 5.00% | -27 | +0 | -34 | -32 |
@@ -526,7 +528,7 @@ relever: the core levered to 1 / (1 - w) at rf + 50 bp, so the core stays 100% a
 | 6040 | sixty_forty | 40.00% | -241 | +186 | -251 | -339 |
 | tech | universa_model | 3.33% | -344 | +7 | -284 | -216 |
 | tech | universa_2023 | 2.00% | -237 | -121 | -183 | -112 |
-| tech | dao_ch9 | 0.50% | -640 | +3 | -468 | +1076 |
+| tech | dao_ch9 | 0.05% | -65 | +7 | -47 | +180 |
 | tech | put_spread | 0.25% | -23 | -6 | -17 | -16 |
 | tech | prot_put | 5.00% | -48 | -14 | -32 | -30 |
 | tech | collar | 5.00% | -38 | +2 | -44 | -45 |
@@ -551,7 +553,7 @@ relever: the core levered to 1 / (1 - w) at rf + 50 bp, so the core stays 100% a
 |---|---|---|---|---|---|---|---|
 | spx | universa_model | 3.33% | -172 | -143 | -12 | +38 | +210 |
 | spx | universa_2023 | 2.00% | -119 | -100 | -29 | -32 | +91 |
-| spx | dao_ch9 | 0.50% | -85 | -348 | -423 | -51 | +372 |
+| spx | dao_ch9 | 0.10% | +8 | -64 | -85 | +24 | +108 |
 | spx | put_spread | 0.25% | -12 | -12 | -11 | -11 | +1 |
 | spx | prot_put | 5.00% | -22 | -26 | -29 | -31 | +9 |
 | spx | collar | 5.00% | -22 | -24 | -30 | -31 | +9 |
@@ -565,7 +567,7 @@ relever: the core levered to 1 / (1 - w) at rf + 50 bp, so the core stays 100% a
 | 6040 | tail_proxy | 5.00% | -57 | -57 | -57 | -57 | +0 |
 | tech | universa_model | 3.33% | -204 | -160 | -13 | +45 | +249 |
 | tech | universa_2023 | 2.00% | -167 | -149 | -77 | -80 | +90 |
-| tech | dao_ch9 | 0.50% | -117 | -407 | -491 | -65 | +426 |
+| tech | dao_ch9 | 0.05% | +4 | -37 | -49 | +17 | +67 |
 | tech | put_spread | 0.25% | -15 | -15 | -14 | -14 | +2 |
 | tech | prot_put | 5.00% | -31 | -35 | -39 | -42 | +12 |
 | tech | collar | 5.00% | -29 | -32 | -39 | -41 | +12 |
@@ -577,7 +579,7 @@ relever: the core levered to 1 / (1 - w) at rf + 50 bp, so the core stays 100% a
 |---|---|---|---|---|---|---|---|---|---|
 | spx | universa_model | 3.33% | 35 | -177 | 2.61% | -198 | 0.07% | -239 | 0.00% |
 | spx | universa_2023 | 2.00% | 35 | -122 | 0.03% | -131 | 0.00% | -145 | 0.01% |
-| spx | dao_ch9 | 0.50% | 35 | -115 | 35.28% | -174 | 29.72% | -145 | 19.82% |
+| spx | dao_ch9 | 0.10% | 35 | +6 | 52.66% | -8 | 47.61% | +4 | 52.90% |
 | spx | put_spread | 0.25% | 35 | -12 | 0.02% | -13 | 0.00% | -16 | 0.00% |
 | spx | prot_put | 5.00% | 35 | -22 | 1.03% | -12 | 32.13% | -29 | 0.01% |
 | spx | collar | 5.00% | 35 | -23 | 1.77% | -13 | 30.11% | -33 | 0.00% |
@@ -603,7 +605,7 @@ relever: the core levered to 1 / (1 - w) at rf + 50 bp, so the core stays 100% a
 | 6040 | gold | 100.00% | 21 | +318 | 80.72% | +312 | 76.60% | +120 | 62.77% |
 | tech | universa_model | 3.33% | 35 | -205 | 4.69% | -252 | 0.07% | -333 | 0.00% |
 | tech | universa_2023 | 2.00% | 35 | -170 | 0.02% | -193 | 0.01% | -227 | 0.00% |
-| tech | dao_ch9 | 0.50% | 35 | -154 | 33.67% | -268 | 29.04% | -197 | 20.14% |
+| tech | dao_ch9 | 0.05% | 35 | +3 | 52.10% | -12 | 46.88% | +2 | 53.11% |
 | tech | put_spread | 0.25% | 35 | -16 | 0.18% | -17 | 0.00% | -23 | 0.00% |
 | tech | prot_put | 5.00% | 35 | -31 | 0.93% | +39 | 70.81% | -42 | 0.01% |
 | tech | collar | 5.00% | 35 | -31 | 2.02% | +36 | 69.81% | -49 | 0.00% |
@@ -654,7 +656,7 @@ book_reported_bp: Universa, Safe Haven Investing Part One (2017), 1997-2016, as 
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | spx | universa_model | 3.33% | 3/3/11/18 | 54.59% | -47.04% | -65.78% | -50.56% | no | 0.00% | 35.19% | 7.14% | -172 |
 | spx | universa_2023 | 2.00% | 3/3/11/18 | -7.35% | -30.64% | -65.05% | -56.14% | no | 0.00% | 69.79% | 7.14% | -113 |
-| spx | dao_ch9 | 0.50% | 3/3/11/18 | 1141.24% | -239.52% | -820.65% | 548.09% | yes | 2.32% | 1.47% | 7.14% | +44 |
+| spx | dao_ch9 | 0.10% | 3/3/11/18 | 1171.88% | -235.32% | -832.28% | 593.40% | yes | 2.65% | 0.36% | 7.14% | +12 |
 | spx | put_spread | 0.25% | 3/3/11/18 | 14.36% | -7.18% | -52.28% | -52.35% | no | 0.00% | 46.65% | 7.14% | -11 |
 | spx | prot_put | 5.00% | 3/3/11/18 | -20.41% | -8.55% | 2.58% | 17.94% | no | 0.00% | 38.80% | 7.14% | -20 |
 | spx | collar | 5.00% | 3/3/11/18 | -15.68% | -10.31% | 1.89% | 17.37% | no | 0.00% | 28.33% | 7.14% | -22 |
@@ -668,7 +670,7 @@ book_reported_bp: Universa, Safe Haven Investing Part One (2017), 1997-2016, as 
 | 6040 | tail_proxy | 5.00% | 3/3/11/18 | 19.86% | 6.64% | -4.33% | -8.82% | no | 0.00% | 24.40% | 7.14% | -49 |
 | tech | universa_model | 3.33% | 3/3/11/18 | 54.59% | -47.05% | -65.79% | -50.58% | no | 0.00% | 29.06% | 7.14% | -225 |
 | tech | universa_2023 | 2.00% | 3/3/11/18 | -12.95% | -16.24% | -78.03% | -75.76% | no | 0.00% | 59.85% | 7.14% | -168 |
-| tech | dao_ch9 | 0.50% | 3/3/11/18 | 784.36% | 16.19% | -915.90% | 850.92% | yes | 4.70% | n/a | 7.14% | +110 |
+| tech | dao_ch9 | 0.05% | 3/3/11/18 | 806.87% | 32.27% | -930.25% | 922.08% | yes | 4.96% | n/a | 7.14% | +13 |
 | tech | put_spread | 0.25% | 3/3/11/18 | 14.36% | -7.18% | -52.29% | -52.36% | no | 0.00% | 37.69% | 7.14% | -15 |
 | tech | prot_put | 5.00% | 3/3/11/18 | -36.02% | 14.00% | 22.28% | 48.29% | no | 0.00% | 36.16% | 7.14% | -27 |
 | tech | collar | 5.00% | 3/3/11/18 | -31.73% | 9.06% | 21.38% | 48.32% | no | 0.00% | 27.46% | 7.14% | -30 |
@@ -677,15 +679,15 @@ book_reported_bp: Universa, Safe Haven Investing Part One (2017), 1997-2016, as 
 
 ## t07d_crash_sweep: dice dCAGR by crash-year frequency pi
 
-| pi | insurance cartoon at 3% | universa_model at 3.33% | universa_2023 at 2.00% | dao_ch9 at 0.50% | put_spread at 0.25% | prot_put at 5.00% | collar at 5.00% | tail_proxy at 5.00% |
+| pi | insurance cartoon at 3% | universa_model at 3.33% | universa_2023 at 2.00% | dao_ch9 at 0.10% | put_spread at 0.25% | prot_put at 5.00% | collar at 5.00% | tail_proxy at 5.00% |
 |---|---|---|---|---|---|---|---|---|
-| 0.00% | -3.42% | -2.21% | -1.29% | -0.17% | -0.13% | -0.26% | -0.30% | -0.81% |
-| 2.50% | -2.06% | -2.04% | -1.24% | 0.05% | -0.13% | -0.24% | -0.27% | -0.69% |
-| 5.00% | -0.72% | -1.87% | -1.18% | 0.26% | -0.12% | -0.22% | -0.24% | -0.58% |
-| 7.50% | 0.60% | -1.70% | -1.12% | 0.47% | -0.11% | -0.20% | -0.22% | -0.48% |
-| 10.00% | 1.91% | -1.53% | -1.06% | 0.68% | -0.10% | -0.18% | -0.19% | -0.37% |
-| 15.00% | 4.49% | -1.21% | -0.96% | 1.08% | -0.09% | -0.15% | -0.13% | -0.16% |
-| 20.00% | 7.00% | -0.90% | -0.85% | 1.46% | -0.07% | -0.11% | -0.08% | 0.03% |
+| 0.00% | -3.42% | -2.21% | -1.29% | -0.01% | -0.13% | -0.26% | -0.30% | -0.81% |
+| 2.50% | -2.06% | -2.04% | -1.24% | 0.04% | -0.13% | -0.24% | -0.27% | -0.69% |
+| 5.00% | -0.72% | -1.87% | -1.18% | 0.08% | -0.12% | -0.22% | -0.24% | -0.58% |
+| 7.50% | 0.60% | -1.70% | -1.12% | 0.12% | -0.11% | -0.20% | -0.22% | -0.48% |
+| 10.00% | 1.91% | -1.53% | -1.06% | 0.17% | -0.10% | -0.18% | -0.19% | -0.37% |
+| 15.00% | 4.49% | -1.21% | -0.96% | 0.25% | -0.09% | -0.15% | -0.13% | -0.16% |
+| 20.00% | 7.00% | -0.90% | -0.85% | 0.33% | -0.07% | -0.11% | -0.08% | 0.03% |
 
 ## t08_sensitivity_dao_ch9: dao_ch9 on the S&P 500 TR core: w* and dCAGR at w = 0.50% by pricing assumption
 
@@ -693,26 +695,26 @@ base: m 1, nu 1, h 0.04, z_cap inf, beta 0.5.
 
 | parameter | setting | w_star | d_cagr_bp |
 |---|---|---|---|
-| base | base | 0.00% | -85 |
+| base | base | 0.10% | -85 |
 | m | m x0.5 | 0.75% | +498 |
 | m | m x0.75 | 0.50% | +184 |
-| m | m x1 | 0.00% | -85 |
+| m | m x1 | 0.10% | -85 |
 | m | m x1.25 | 0.00% | -280 |
 | m | m x1.5 | 0.00% | -331 |
 | nu | nu 0.8 | 0.75% | +415 |
 | nu | nu 0.9 | 0.25% | +124 |
-| nu | nu 1 | 0.00% | -85 |
+| nu | nu 1 | 0.10% | -85 |
 | nu | nu 1.1 | 0.00% | -227 |
 | nu | nu 1.2 | 0.00% | -313 |
 | h | h 0 | 0.25% | +52 |
-| h | h 0.05 | 0.00% | -90 |
-| h | h 0.1 | 0.00% | -119 |
+| h | h 0.05 | 0.10% | -90 |
+| h | h 0.1 | 0.05% | -119 |
 | h | h 0.2 | 0.00% | -191 |
 | z_cap | z_cap 2.5 | 0.75% | +404 |
 | z_cap | z_cap 3 | 0.50% | +258 |
 | z_cap | z_cap 4 | 0.25% | +36 |
 | beta | beta 0 | 0.00% | -331 |
-| beta | beta 0.5 | 0.00% | -85 |
+| beta | beta 0.5 | 0.10% | -85 |
 | beta | beta 1 | 0.50% | +246 |
 
 ## t08_sensitivity_universa_model: universa_model on the S&P 500 TR core: w* and dCAGR at w = 3.33% by pricing assumption
@@ -777,4 +779,4 @@ universa_reported: self-reported, hypothetical, window-dependent. ours: universa
 
 ## Run
 
-Runtime 277 s. Figures (88): cs_01_cores_growth.png, cs_02_underwater_spx.png, cs_02_underwater_6040.png, cs_02_underwater_tech.png, cs_03_frontier_spx_universa_model.png, cs_03_frontier_spx_universa_2023.png, cs_03_frontier_spx_dao_ch9.png, cs_03_frontier_spx_put_spread.png, cs_03_frontier_spx_prot_put.png, cs_03_frontier_spx_collar.png, cs_03_frontier_spx_pput_idx.png, cs_03_frontier_spx_pput3m_idx.png, cs_03_frontier_spx_cll_idx.png, cs_03_frontier_spx_vxth_idx.png, cs_03_frontier_spx_tail.png, cs_03_frontier_spx_tail_proxy.png, cs_03_frontier_spx_tbills.png, cs_03_frontier_spx_ust10.png, cs_03_frontier_spx_tlt.png, cs_03_frontier_spx_ief.png, cs_03_frontier_spx_gold.png, cs_03_frontier_spx_trend.png, cs_03_frontier_spx_dbmf.png, cs_03_frontier_spx_sixty_forty.png, cs_03_frontier_6040_universa_model.png, cs_03_frontier_6040_universa_2023.png, cs_03_frontier_6040_dao_ch9.png, cs_03_frontier_6040_put_spread.png, cs_03_frontier_6040_prot_put.png, cs_03_frontier_6040_collar.png, cs_03_frontier_6040_pput_idx.png, cs_03_frontier_6040_pput3m_idx.png, cs_03_frontier_6040_cll_idx.png, cs_03_frontier_6040_vxth_idx.png, cs_03_frontier_6040_tail.png, cs_03_frontier_6040_tail_proxy.png, cs_03_frontier_6040_tbills.png, cs_03_frontier_6040_ust10.png, cs_03_frontier_6040_tlt.png, cs_03_frontier_6040_ief.png, cs_03_frontier_6040_gold.png, cs_03_frontier_6040_trend.png, cs_03_frontier_6040_dbmf.png, cs_03_frontier_6040_sixty_forty.png, cs_03_frontier_tech_universa_model.png, cs_03_frontier_tech_universa_2023.png, cs_03_frontier_tech_dao_ch9.png, cs_03_frontier_tech_put_spread.png, cs_03_frontier_tech_prot_put.png, cs_03_frontier_tech_collar.png, cs_03_frontier_tech_pput_idx.png, cs_03_frontier_tech_pput3m_idx.png, cs_03_frontier_tech_cll_idx.png, cs_03_frontier_tech_vxth_idx.png, cs_03_frontier_tech_tail.png, cs_03_frontier_tech_tail_proxy.png, cs_03_frontier_tech_tbills.png, cs_03_frontier_tech_ust10.png, cs_03_frontier_tech_tlt.png, cs_03_frontier_tech_ief.png, cs_03_frontier_tech_gold.png, cs_03_frontier_tech_trend.png, cs_03_frontier_tech_dbmf.png, cs_03_frontier_tech_sixty_forty.png, cs_04_ce_plane_spx.png, cs_04_ce_plane_weval_spx.png, cs_04_ce_plane_6040.png, cs_04_ce_plane_weval_6040.png, cs_04_ce_plane_tech.png, cs_04_ce_plane_weval_tech.png, cs_05_relever_spx_universa_model.png, cs_05_relever_spx_universa_2023.png, cs_05_relever_spx_dao_ch9.png, cs_05_relever_spx_put_spread.png, cs_05_relever_spx_prot_put.png, cs_05_relever_spx_collar.png, cs_06_rolling10.png, cs_06_pbeat10.png, cs_06_roll_offsets_spx.png, cs_07_regimes.png, cs_07_dice_cartoon.png, cs_07_crash_freq_cartoon.png, cs_08_tornado_dao_ch9.png, cs_08_tornado_universa_model.png, cs_09_replication_pput.png, cs_09_replication_pput3m.png, cs_09_replication_cll.png, cs_10_scenarios.png.
+Runtime 300 s. Figures (88): cs_01_cores_growth.png, cs_02_underwater_spx.png, cs_02_underwater_6040.png, cs_02_underwater_tech.png, cs_03_frontier_spx_universa_model.png, cs_03_frontier_spx_universa_2023.png, cs_03_frontier_spx_dao_ch9.png, cs_03_frontier_spx_put_spread.png, cs_03_frontier_spx_prot_put.png, cs_03_frontier_spx_collar.png, cs_03_frontier_spx_pput_idx.png, cs_03_frontier_spx_pput3m_idx.png, cs_03_frontier_spx_cll_idx.png, cs_03_frontier_spx_vxth_idx.png, cs_03_frontier_spx_tail.png, cs_03_frontier_spx_tail_proxy.png, cs_03_frontier_spx_tbills.png, cs_03_frontier_spx_ust10.png, cs_03_frontier_spx_tlt.png, cs_03_frontier_spx_ief.png, cs_03_frontier_spx_gold.png, cs_03_frontier_spx_trend.png, cs_03_frontier_spx_dbmf.png, cs_03_frontier_spx_sixty_forty.png, cs_03_frontier_6040_universa_model.png, cs_03_frontier_6040_universa_2023.png, cs_03_frontier_6040_dao_ch9.png, cs_03_frontier_6040_put_spread.png, cs_03_frontier_6040_prot_put.png, cs_03_frontier_6040_collar.png, cs_03_frontier_6040_pput_idx.png, cs_03_frontier_6040_pput3m_idx.png, cs_03_frontier_6040_cll_idx.png, cs_03_frontier_6040_vxth_idx.png, cs_03_frontier_6040_tail.png, cs_03_frontier_6040_tail_proxy.png, cs_03_frontier_6040_tbills.png, cs_03_frontier_6040_ust10.png, cs_03_frontier_6040_tlt.png, cs_03_frontier_6040_ief.png, cs_03_frontier_6040_gold.png, cs_03_frontier_6040_trend.png, cs_03_frontier_6040_dbmf.png, cs_03_frontier_6040_sixty_forty.png, cs_03_frontier_tech_universa_model.png, cs_03_frontier_tech_universa_2023.png, cs_03_frontier_tech_dao_ch9.png, cs_03_frontier_tech_put_spread.png, cs_03_frontier_tech_prot_put.png, cs_03_frontier_tech_collar.png, cs_03_frontier_tech_pput_idx.png, cs_03_frontier_tech_pput3m_idx.png, cs_03_frontier_tech_cll_idx.png, cs_03_frontier_tech_vxth_idx.png, cs_03_frontier_tech_tail.png, cs_03_frontier_tech_tail_proxy.png, cs_03_frontier_tech_tbills.png, cs_03_frontier_tech_ust10.png, cs_03_frontier_tech_tlt.png, cs_03_frontier_tech_ief.png, cs_03_frontier_tech_gold.png, cs_03_frontier_tech_trend.png, cs_03_frontier_tech_dbmf.png, cs_03_frontier_tech_sixty_forty.png, cs_04_ce_plane_spx.png, cs_04_ce_plane_weval_spx.png, cs_04_ce_plane_6040.png, cs_04_ce_plane_weval_6040.png, cs_04_ce_plane_tech.png, cs_04_ce_plane_weval_tech.png, cs_05_relever_spx_universa_model.png, cs_05_relever_spx_universa_2023.png, cs_05_relever_spx_dao_ch9.png, cs_05_relever_spx_put_spread.png, cs_05_relever_spx_prot_put.png, cs_05_relever_spx_collar.png, cs_06_rolling10.png, cs_06_pbeat10.png, cs_06_roll_offsets_spx.png, cs_07_regimes.png, cs_07_dice_cartoon.png, cs_07_crash_freq_cartoon.png, cs_08_tornado_dao_ch9.png, cs_08_tornado_universa_model.png, cs_09_replication_pput.png, cs_09_replication_pput3m.png, cs_09_replication_cll.png, cs_10_scenarios.png.

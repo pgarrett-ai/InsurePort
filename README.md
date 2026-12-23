@@ -16,7 +16,7 @@ Each candidate ends with a verdict: cost-effective (robust), cost-effective (fra
 
 ## Case study
 
-[`CASE_STUDY.md`](CASE_STUDY.md) runs every candidate on three cores (the S&P 500 TR, a 60/40 and a concentrated tech sample) from 1990-01-02 to 2026-10-09. Under model prices, none of the six model-priced option presets raised any core's CAGR when it took a share of the portfolio. [METHODOLOGY.md, section 9](METHODOLOGY.md#9-case-study-summary) summarizes the rest.
+[`CASE_STUDY.md`](CASE_STUDY.md) runs every candidate on three cores (the S&P 500 TR, a 60/40 and a concentrated tech sample) from 1990-01-02 to 2026-10-09. Under model prices, five of the six model-priced option presets lowered every core's CAGR at any share of the portfolio. The sixth, the *Dao of Capital* prototype, added 8 bp a year to the S&P 500 at a 0.10% weight and 4 bp to the tech sample at 0.05%; without 2020, or with the puts rolled a week later, that gain is a loss. [METHODOLOGY.md, section 9](METHODOLOGY.md#9-case-study-summary) summarizes the rest.
 
 ## Screens
 
@@ -80,7 +80,7 @@ python scripts/case_study.py        # CASE_STUDY.md's tables and figures: figure
 pytest -q
 ```
 
-404 tests, offline by construction. `tests/conftest.py` sets `INSUREPORT_OFFLINE=1`, which makes both network seams in `src/insureport/data.py` raise, and points the cache at a temporary directory. I/O is monkeypatched, the market tests run on a committed 2018-2019 fixture panel, and each Streamlit page has a smoke test through `streamlit.testing`. The suite runs in about a minute.
+410 tests, offline by construction. `tests/conftest.py` sets `INSUREPORT_OFFLINE=1`, which makes both network seams in `src/insureport/data.py` raise, and points the cache at a temporary directory. I/O is monkeypatched, the market tests run on a committed 2018-2019 fixture panel, and each Streamlit page has a smoke test through `streamlit.testing`. The suite runs in about a minute.
 
 ## Data sources and coverage
 
@@ -117,8 +117,8 @@ Monthly returns, replica minus index; from `figures/validation_table.md`, writte
 - **Model-priced options.** Option results come from a model, not from traded quotes, and the model fails its validation on level (above). The protective put and collar are probably conservative, because the model's near-money puts cost more than Cboe's index fills.
 - **Far-wing uncertainty.** The far wing rests on one calm day of real quotes and an assumed SKEW sensitivity. On that day the model matched 30% out-of-the-money put mids within about 5% at 29 to 84 days (market / model 0.96 to 1.05). One assumption at a time, the *Dao* preset's dCAGR at a 0.50% weight moves from -85 bp (base) to +258 bp with today's slope and the wing flat past three standard deviations (z_cap 3, also the verdict's wing robustness check), and runs from -331 bp to +246 bp across SKEW sensitivities of 0 to 1.
 - **AM settlement and fills.** Cboe settles at the AM Special Opening Quotation and fills at an intraday VWAP; the replicas use the `^GSPC` open and closing marks. On 175 of the 312 PPUT roll days from 1990 to 2015 Yahoo's open equals the previous close.
-- **Volatility risk premium.** Options are priced at the variance-swap level (nu = 1). Pricing at 0.8 times it moves the *Dao* preset from -85 bp to +415 bp.
-- **Path dependence.** Across roll dates 0, 5, 10 and 15 business days late, the Universa-style sleeve's dCAGR spans 210 bp and the *Dao* preset's 372 bp (case study t06c).
+- **Volatility risk premium.** Options are priced at the variance-swap level (nu = 1). Pricing at 0.8 times it moves the *Dao* preset at a 0.50% weight from -85 bp to +415 bp.
+- **Path dependence.** Across roll dates 0, 5, 10 and 15 business days late, the Universa-style sleeve's dCAGR spans 210 bp and the *Dao* preset's 108 bp at a 0.10% weight (case study t06c).
 - **Few crashes.** The options era since 1990 holds three crash years (S&P 500 down 15% or more). Bootstraps resample these events; they cannot add new ones.
 - **In-sample w\*.** The weight is chosen on the history it is scored on. The bootstraps, rolling windows, the post-2015 sample and the roll-offset sweep are guardrails, not proof.
 - **Survivorship and hindsight.** A portfolio of today's holdings carries survivorship, and the presets come from descriptions published after the fact.
