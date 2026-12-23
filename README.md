@@ -16,7 +16,7 @@ Each candidate ends with a verdict: cost-effective (robust), cost-effective (fra
 
 ## Case study
 
-[`CASE_STUDY.md`](CASE_STUDY.md) runs every candidate on three cores (the S&P 500 TR, a 60/40 and a concentrated tech sample) from 1990-01-02 to 2026-10-09. Under model prices none of the six model-priced option presets raised any core's CAGR. [METHODOLOGY.md, section 9](METHODOLOGY.md#9-case-study-summary) summarizes the rest.
+[`CASE_STUDY.md`](CASE_STUDY.md) runs every candidate on three cores (the S&P 500 TR, a 60/40 and a concentrated tech sample) from 1990-01-02 to 2026-10-09. Under model prices, none of the six model-priced option presets raised any core's CAGR when it took a share of the portfolio. [METHODOLOGY.md, section 9](METHODOLOGY.md#9-case-study-summary) summarizes the rest.
 
 ## Screens
 
@@ -72,7 +72,7 @@ python scripts/calibrate.py         # pricer validation: figures/validation_tabl
 python scripts/case_study.py        # CASE_STUDY.md's tables and figures: figures/case_study_tables.md, figures/cs_*.png
 ```
 
-`scripts/case_study.py` took 337 s on the run behind the committed case study. Without a working kaleido both scripts write HTML figures instead.
+`scripts/case_study.py` takes about five minutes. Without a working kaleido both scripts write HTML figures instead.
 
 ## Tests
 
@@ -80,7 +80,7 @@ python scripts/case_study.py        # CASE_STUDY.md's tables and figures: figure
 pytest -q
 ```
 
-381 tests, offline by construction. `tests/conftest.py` sets `INSUREPORT_OFFLINE=1`, which makes both network seams in `src/insureport/data.py` raise, and points the cache at a temporary directory. I/O is monkeypatched, the market tests run on a committed 2018-2019 fixture panel, and each Streamlit page has a smoke test through `streamlit.testing`. The suite runs in about a minute.
+404 tests, offline by construction. `tests/conftest.py` sets `INSUREPORT_OFFLINE=1`, which makes both network seams in `src/insureport/data.py` raise, and points the cache at a temporary directory. I/O is monkeypatched, the market tests run on a committed 2018-2019 fixture panel, and each Streamlit page has a smoke test through `streamlit.testing`. The suite runs in about a minute.
 
 ## Data sources and coverage
 
