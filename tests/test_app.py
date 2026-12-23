@@ -403,11 +403,19 @@ def test_overview_sentences_match_the_published_tables():
     fails here."""
     t = common.case_table("t03c_ce_plane").query("core == 'spx'").set_index("candidate")
     assert set(t.index) == set(CANDIDATES)
-    assert (t.loc[list(catalog.PUT_BASED), "d_cagr_bp"] < 0).all()  # every haven built from index puts
+    others = [k for k in catalog.PUT_BASED if k != "dao_ch9"]
+    assert len(others) == 10 and (t.loc[others, "d_cagr_bp"] < 0).all()  # ten of the eleven built from index puts
     gains = t.loc[t["d_cagr_bp"] > 1]
-    assert set(gains.index) == {"gold", "trend"}
+    assert set(gains.index) == {"gold", "trend", "dao_ch9"}
+    assert 0 < gains.at["dao_ch9", "d_cagr_bp"] < 10 and gains.at["dao_ch9", "w_eval"] == "0.10%"
     assert 29 <= gains.at["gold", "d_cagr_bp"] <= 37 and 21 <= gains.at["trend", "d_cagr_bp"] <= 29  # a third, a quarter
     f = common.case_table("t03_frontiers").query("core == 'spx'").set_index("candidate")
+    assert {common.pct(w) for w in f.loc[others, "w_star"]} == {0.0}  # at every size tested
+    # the best of 2008 / 2020 left out (2020 for this hedge: +319 bp in the 2020s, +10 in the 2000s), and a week later
+    decades = common.case_table("t06b_decades").query("core == 'spx'").set_index("candidate").loc["dao_ch9"]
+    assert "ex_best_crash_year fail" in f.at["dao_ch9", "robustness"] and decades["d_2020s_bp"] > 20 * decades["d_2000s_bp"]
+    assert common.case_table("t06c_roll_offsets").query("core == 'spx'").set_index("candidate").at[
+        "dao_ch9", "d_cagr_off5_bp"] < 0
     checks = f.at["gold", "robustness"].split(", ")
     assert f.at["gold", "verdict"] == "cost-effective (fragile)"
     assert len(checks) == 5 and sum(c.endswith("fail") for c in checks) == 3
@@ -742,13 +750,38 @@ def test_events_rebalancing_is_for_havens_with_options(patched):
     assert "events" in at.selectbox(key="universa_model:rebalance").options
 
 
+def test_a_fragile_pass_is_named_under_the_headline(patched, monkeypatch):
+    real = catalog.evaluate
+    monkeypatch.setattr(catalog, "evaluate", lambda c, *a, **k: real(c, *a, **k) | {
+        "verdict": "cost-effective (fragile)" if c.key == "gold" else "not cost-effective"})
+    at = _seeded("candidates").run()
+    at.multiselect(key="picks").set_value(["gold", "tbills"]).run()
+    at.button(key="evaluate").click().run()
+    assert not at.exception and "1 of 2 havens passes the test" in [h.value for h in at.subheader]
+    assert any(c.value.startswith(f"Fragile: {CANDIDATES['gold'].name} failed") for c in at.caption)
+
+
+def test_return_on_premium_is_na_under_a_band(patched):
+    at = _seeded("candidates")
+    at.session_state["settings"] = dict(common.DEFAULTS, band=0.25)  # refills the calendar does not list
+    at.run()
+    at.multiselect(key="picks").set_value(["universa_model"]).run()
+    at.button(key="evaluate").click().run()
+    den = next(t.value for t in at.dataframe if "net return on premium" in t.value.columns)
+    assert not at.exception and den["net return on premium"].isna().all()
+
+
 def test_short_samples_ask_for_wider_dates(patched):
     for page in ("diagnostics", "candidates", "stress_lab"):
         at = _seeded(page)
         at.session_state["core_r"] = at.session_state["core_r"].iloc[:20]
         at.run()
         assert not at.exception and not at.metric
-        assert any("20 trading days" in w.value for w in at.warning), page
+        assert any("20 trading days" in w.value and "Fill short histories" in w.value for w in at.warning), page
+        at = _seeded(page)  # enough history, but the sidebar's dates cut it
+        at.session_state["settings"] = dict(common.DEFAULTS, start=pd.Timestamp("2019-12-02").date())
+        at.run()
+        assert not at.exception and any("Widen the dates" in w.value for w in at.warning), page
     args = common.eval_args(CANDIDATES["tbills"], common.DEFAULTS, 1.0)  # a haven listed 100 days ago is turned down
     with pytest.raises(ValueError, match="shares 100 trading days"):
         common.evaluate_cached(_core(1.0)[1].iloc[-100:], *args)

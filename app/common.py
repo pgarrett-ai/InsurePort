@@ -378,6 +378,10 @@ def require_portfolio() -> tuple[Portfolio, pd.Series]:
         st.warning("No portfolio loaded yet: build one on the **Portfolio** page first.")
         st.stop()
     core = window(st.session_state["core_r"])
+    if (n := len(st.session_state["core_r"])) < MIN_DAYS:
+        st.warning(f"The holdings share {n} trading days of prices; the analysis needs {MIN_DAYS} (a year). On the "
+                   "**Portfolio** page, switch on **Fill short histories with the S&P 500 TR** or drop the newest one.")
+        st.stop()
     if len(core) < MIN_DAYS:
         st.warning(f"The sidebar's dates leave {len(core)} trading days of the portfolio's history; the analysis needs "
                    f"{MIN_DAYS} (a year). Widen the dates, or see the **Portfolio** page for its sample.")

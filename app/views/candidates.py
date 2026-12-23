@@ -10,6 +10,7 @@ import streamlit as st
 
 import common
 from insureport import catalog, charts, data, metrics, scenarios
+from insureport.backtest import Policy
 from insureport.catalog import CANDIDATES, REBALANCE, Candidate
 
 PCT = ["w_star", "w_cap", "cagr_unhedged", "cagr_star", "maxdd_unhedged", "maxdd_star", "p_beat_10y", "rolling10_win_rate",
@@ -148,6 +149,9 @@ if ev:
     judged = len(table) - short
     st.subheader(f"{passed} of {judged} havens {'passes' if passed == 1 else 'pass'} the test" if judged else
                  "Too little history to test these havens")
+    fragile = table.loc[table["verdict"] == "cost-effective (fragile)", "candidate"]
+    if len(fragile):
+        st.caption(f"Fragile: {', '.join(fragile)} failed at least one robustness check (last column of the first table).")
     if short:
         st.caption(f"{short} {'has' if short == 1 else 'have'} under 10 years of history between these dates, or no "
                    "crash in it, and so no verdict.")
@@ -177,7 +181,8 @@ if ev:
         for k, c in opts.items():
             a, row = ev[k]["args"], ev[k]["row"]
             rop = np.nan
-            if c.kind == "option" and c.spec.mode == "premium":
+            # a band also refills between the calendar's dates, which return_on_premium cannot see
+            if c.kind == "option" and c.spec.mode == "premium" and Policy(*a.policy).band is None:
                 sleeve, cal = common.sleeve_cached(core, a.params, a.pricing, a.chain_path, a.cover)
                 rop = catalog.return_on_premium(sleeve, mkt["rf"], cal)
             point = catalog.ce_point(row)
@@ -189,7 +194,7 @@ if ev:
                    "return on premium: option P&L per dollar of premium, the sleeve refilled at each rebalance as the "
                    "portfolio refills it and T-bill interest taken off (-100% = every premium dollar lost); n/a for "
                    "overlays, whose sleeve holds the core, for the TAIL proxy, whose Treasury carry is not option P&L, "
-                   "and when a refill falls between two purchases with options held.")
+                   "and when a refill falls between two purchases with options held, as a rebalance band makes it do.")
     if table["model_priced"].any():
         common.note("model-priced")
     for k, c in specs.items():

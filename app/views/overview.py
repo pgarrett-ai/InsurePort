@@ -20,10 +20,13 @@ first, last = pd.Timestamp(core["start"]), pd.Timestamp(core["end"])
 
 st.title("Does crash insurance make a portfolio grow faster?")
 st.markdown(f"""
-**Not in this test.** From {first.year} to {last.year}, every haven built from index puts left an S&P 500 portfolio
-growing more slowly than holding the index alone. Gold added about a third of a point a year and trend following about
-a quarter, at best weights picked in hindsight. Gold then failed three of its five robustness checks, and trend
-following lost a little in the median 25-year resample.
+**Not reliably.** From {first.year} to {last.year}, ten of the eleven havens built from index puts left an S&P 500
+portfolio growing more slowly than the index alone, at every size tested. The other one, the prototype from Spitznagel's
+*The Dao of Capital*, added less than a tenth of a point a year with a tenth of a percent of the portfolio, and lost
+even that without the 2020 crash or with its puts rolled a week later.
+
+Gold added about a third of a point a year and trend following about a quarter, at best weights picked in hindsight.
+Gold then failed three of its five robustness checks, and trend following lost a little in the median 25-year resample.
 
 The test is Mark Spitznagel's, from *Safe Haven* (2021): a hedge is worth holding only if the whole portfolio compounds
 faster with it. Cutting losses is not enough.
