@@ -12,20 +12,20 @@ import common
 from insureport import catalog, charts, data, metrics, scenarios
 from insureport.catalog import CANDIDATES, REBALANCE, Candidate
 
-PCT = ["w_star", "cagr_unhedged", "cagr_star", "maxdd_unhedged", "maxdd_star", "p_beat_10y", "rolling10_win_rate",
+PCT = ["w_star", "w_cap", "cagr_unhedged", "cagr_star", "maxdd_unhedged", "maxdd_star", "p_beat_10y", "rolling10_win_rate",
        "calm_year_bleed", "crash_payoff_mean", "critic_sleeve_cagr", "critic_alpha", "dd_gap_vs_cagr_matched_cash",
        "avg_premium_yr", "weight held", "sleeve CAGR (on sleeve capital)", "net return on premium"]
 BP = ["d_cagr_bp", "d_cagr_p50_bp", "d_cagr_vs_dd_matched_cash_bp", "portfolio dCAGR (bp/yr)"]
 PORTFOLIO_VIEW = ["candidate", "verdict", "w_star", "cagr_unhedged", "cagr_star", "d_cagr_bp", "maxdd_unhedged",
-                  "maxdd_star", "p_beat_10y", "d_cagr_p50_bp", "rolling10_win_rate", "d_cagr_vs_dd_matched_cash_bp",
-                  "beats_deleverage", "calm_year_bleed", "crash_payoff_mean", "robustness"]
+                  "maxdd_star", "p_beat_10y", "d_cagr_p50_bp", "rolling10_win_rate", "w_cap",
+                  "d_cagr_vs_dd_matched_cash_bp", "beats_deleverage", "calm_year_bleed", "crash_payoff_mean", "robustness"]
 CRITIC_VIEW = ["candidate", "verdict", "critic_sleeve_cagr", "critic_sleeve_sharpe", "critic_alpha", "critic_beta",
                "dd_gap_vs_cagr_matched_cash", "beats_deleverage", "avg_premium_yr"]
 LABELS = {"w_star": "best weight w*", "cagr_unhedged": "CAGR without it", "cagr_star": "CAGR at w*",
           "d_cagr_bp": "dCAGR at w* (bp/yr)", "maxdd_unhedged": "max drawdown without it",
           "maxdd_star": "max drawdown at w*", "p_beat_10y": "P(beats going without over 10 years)",
           "d_cagr_p50_bp": "median 25-year dCAGR (bp/yr)",
-          "rolling10_win_rate": "10-year windows won",
+          "rolling10_win_rate": "10-year windows won", "w_cap": "best weight within the drawdown cap",
           "d_cagr_vs_dd_matched_cash_bp": "vs T-bills at equal drawdown (bp/yr)",
           "beats_deleverage": "beats holding less equity", "calm_year_bleed": "change in calm-year return",
           "crash_payoff_mean": "change in crash return", "robustness": "robustness checks",
@@ -142,7 +142,13 @@ if ev:
     table = catalog.rank([e["row"] for e in ev.values()])
     table["candidate"] = table["candidate"].map(lambda k: CANDIDATES[k].name)
     passed = int(table["verdict"].str.startswith("cost-effective").sum())
-    st.subheader(f"{passed} of {len(table)} havens {'passes' if passed == 1 else 'pass'} the test")
+    short = int((table["verdict"] == "insufficient history").sum())
+    judged = len(table) - short
+    st.subheader(f"{passed} of {judged} havens {'passes' if passed == 1 else 'pass'} the test" if judged else
+                 "Too little history to test these havens")
+    if short:
+        st.caption(f"{short} {'has' if short == 1 else 'have'} under 10 years of history between these dates, or no "
+                   "crash in it, and so no verdict.")
     held = pd.DataFrame([catalog.ce_point(e["row"]) | {"candidate": CANDIDATES[k].name, "name": CANDIDATES[k].name,
                                                        "verdict": e["row"]["verdict"], "put_based": k in catalog.PUT_BASED}
                          for k, e in ev.items()])
@@ -151,7 +157,9 @@ if ev:
                "tested, to show what holding it would have cost.")
     st.subheader("Ranking")
     st.caption("From the last Evaluate. w* is each candidate's CAGR-maximizing weight; bp = basis points a year. At "
-               "w* = 0 the crash, calm-year and premium columns are read at the smallest weight tested.")
+               "w* = 0 the crash, calm-year and premium columns are read at the smallest weight tested. The comparisons "
+               "with T-bills and with holding less equity are read at the best weight within the drawdown cap (at w* "
+               "when no weight meets the cap: n/a).")
     st.markdown("**Portfolio view** (Spitznagel): does the whole portfolio compound faster with the haven?")
     st.dataframe(styled(table[PORTFOLIO_VIEW]), hide_index=True, column_config=LABELS)
     st.markdown("**Critic view** (AQR): the sleeve on its own, and the divested T-bill twin with the same CAGR.")
@@ -177,8 +185,9 @@ if ev:
         st.dataframe(styled(pd.DataFrame(rows)), hide_index=True)
         st.caption("Sleeve CAGR: the critic's buy-and-hold sleeve, never refilled (one wipe-out reads -100%). Net "
                    "return on premium: option P&L per dollar of premium, the sleeve refilled at each rebalance as the "
-                   "portfolio refills it (-100% = every premium dollar lost); n/a for overlays, whose sleeve holds the "
-                   "core, and for the TAIL proxy, whose Treasury carry is not option P&L.")
+                   "portfolio refills it and T-bill interest taken off (-100% = every premium dollar lost); n/a for "
+                   "overlays, whose sleeve holds the core, for the TAIL proxy, whose Treasury carry is not option P&L, "
+                   "and when a refill falls between two purchases with options held.")
     if table["model_priced"].any():
         common.note("model-priced")
     for k, c in specs.items():
@@ -194,9 +203,14 @@ if ev:
         with tab:
             nav, w = e["row"]["_nav"], e["row"]["w_scores"]
             years = metrics.full_year_returns(nav[[0.0, w]])
+            if years.empty:
+                st.caption("No full calendar year in the sample: the payoff by year needs one.")
+                continue
             spx = metrics.full_year_returns(mkt["spxtr"].reindex(nav.index).ffill())
             haven = scenarios.implied_haven(years[0.0], years[w], w)
             st.plotly_chart(charts.payoff_scatter(haven, spx, CANDIDATES[k].name), key=f"payoff:{k}")
+            if (haven < -1.005).any():
+                st.caption(common.BELOW_ALL)
 
     with st.expander("Notes and caveats per candidate"):
         for _, r in table.iterrows():

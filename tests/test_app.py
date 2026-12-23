@@ -204,13 +204,17 @@ def test_chart_units_and_shapes():
     assert list(f["ce"][0].data[0].text) == ["tbills", "universa_model"]
     assert any(s.y1 == 0 for s in f["ce"][0].layout.shapes)  # the rejection region y <= 0
     assert sum(s.type == "rect" for s in f["payoff"][0].layout.shapes) == 4  # the four regime bins
-    # stacked points keep one label, and every name on hover
+    # points at one spot have no label, and every name on hover
     rows = pd.DataFrame({"candidate": ["a", "b", "c"], "arith_cost_bp": [0.0, 0.0, -100.0], "verdict": "x",
                          "d_cagr_bp": [0.0, 0.0, -80.0]})
     pts = charts.ce_plane(rows).data[0]
-    assert list(pts.text) == ["a", "", "c"] and [c[0] for c in pts.customdata] == ["a", "b", "c"]
-    gain = charts.ce_plane(rows.assign(d_cagr_bp=[-3.0, 1.0, -80.0])).data[0]
-    assert list(gain.text) == ["", "b", "c"]  # a haven that raises CAGR keeps its name next to a bigger loss
+    assert list(pts.text) == ["", "", "c"] and [c[0] for c in pts.customdata] == ["a", "b", "c"]
+    tight = pd.DataFrame({"candidate": ["a", "b", "c", "d"], "arith_cost_bp": [0.0, 0.0, 0.0, -100.0], "verdict": "x",
+                          "d_cagr_bp": [-3.0, -4.0, 1.0, -80.0]}, index=[7, 8, 9, 10])  # a filtered table's index
+    gain = charts.ce_plane(tight).data[0]
+    assert list(gain.text) == ["", "b", "c", "d"]  # a haven that raises CAGR keeps its name next to a bigger loss
+    near = tight.assign(arith_cost_bp=[0.0, 1.0, -50.0, -100.0], d_cagr_bp=[-40.0, -37.0, 1.0, -80.0])
+    assert charts.ce_plane(near).data[0].textposition[0] == "bottom center"  # above, its name would run over b's point
     two = charts.ce_plane(rows.assign(d_cagr_bp=[20.0, 23.0, -80.0])).data[0]
     assert list(two.text) == ["a", "b", "c"] and list(two.textposition)[:2] == ["bottom center", "top center"]
     assert common.delta(-0.3, "bp") == {"delta": "+0 bp", "delta_color": "off", "delta_arrow": "off"}
@@ -600,6 +604,8 @@ def test_candidates_page_evaluates_into_a_ranked_table(patched):
     ranked = next(t for t in tables if "verdict" in t.columns and "d_cagr_bp" in t.columns)
     assert set(ranked["candidate"]) == {CANDIDATES[k].name for k in ev}  # names, not keys
     assert any("critic_sleeve_sharpe" in t.columns for t in tables)  # the critic's scorecard
+    # two years of fixture judge nothing; the T-bill comparisons come with the weight they are read at
+    assert "Too little history to test these havens" in [h.value for h in at.subheader] and "w_cap" in ranked
     # the three denominators (option sleeves): the premium one for the premium-mode sleeve, n/a for an overlay
     den = next(t for t in tables if "net return on premium" in t.columns).set_index("candidate")
     a = ev["universa_model"]["args"]
@@ -657,12 +663,13 @@ def test_stress_lab_tabs_render(patched):
     assert [t.label for t in at.tabs] == ["Frontier", "Bootstrap", "Dice", "Robustness", "Sensitivity"]
     frontier, boot, dice, robust, sens = at.tabs
     assert _charts(frontier) == 1 and len(frontier.metric) >= 4  # the AQR twins as metric cards
-    assert _charts(boot) == 3 and len(boot.dataframe) == 1  # fan charts 5 / 10 / 20 years, the book bootstrap
+    assert _charts(boot) == 0 and any("2 rebalance periods" in c.value for c in boot.caption)  # two years: no fans
+    assert len(boot.dataframe) == 1 and any("one full calendar year, 2019" in m.value for m in boot.markdown)
     bt = boot.dataframe[0].value
     assert bt.index.tolist() == ["joint", "reshuffle", "no_crash"] and np.isfinite(bt["cagr_p50"]).all()
     assert _charts(dice) == 3  # the regime frequencies, the dice and the crash-frequency sweep
     assert _charts(robust) == 0 and len(robust.dataframe) == 2  # decades, roll offsets; two years fill no window
-    assert [y in c.value for y, c in zip(("5 years", "10 years"), robust.caption)] == [True, True]
+    assert [y in c.value for y, c in zip(("takes 1,260", "takes 2,520"), robust.caption)] == [True, True]
     assert any("not your portfolio" in c.value for c in dice.caption)  # book mode says whose returns it uses
     # the page's run, from the cache: the preset at the default settings, coverage = the core's downside beta
     core = at.session_state["core_r"]
@@ -724,6 +731,47 @@ def test_short_samples_ask_for_wider_dates(patched):
     args = common.eval_args(CANDIDATES["tbills"], common.DEFAULTS, 1.0)  # a haven listed 100 days ago is turned down
     with pytest.raises(ValueError, match="shares 100 trading days"):
         common.evaluate_cached(_core(1.0)[1].iloc[-100:], *args)
+
+
+def test_a_sample_without_a_full_calendar_year_says_so(patched):
+    dates = dict(common.DEFAULTS, start=pd.Timestamp("2018-06-01").date(), end=pd.Timestamp("2019-11-29").date())
+    at = _seeded("candidates")
+    at.session_state["settings"] = dates
+    at.run()
+    at.multiselect(key="picks").set_value(["tbills"]).run()
+    at.button(key="evaluate").click().run()
+    assert not at.exception and any("No full calendar year" in c.value for c in at.caption)
+    lab = _seeded("stress_lab")
+    lab.session_state["settings"] = dates
+    lab.run()
+    assert not lab.exception and not lab.tabs[1].dataframe  # no empty book-bootstrap table
+    assert any("no full calendar year" in m.value for m in lab.tabs[1].markdown)
+
+
+def test_stress_lab_draws_fans_from_enough_periods(patched):
+    at = _seeded("stress_lab")
+    at.session_state["settings"] = dict(common.DEFAULTS, rebalance="monthly")
+    at.run()
+    assert not at.exception and _charts(at.tabs[1]) == 3  # 5 / 10 / 20 years
+    assert not any("No block bootstrap" in c.value for c in at.tabs[1].caption)
+
+
+@pytest.mark.parametrize(("core", "haven", "side"), [
+    ([-0.3, -0.05, 0.08, 0.25], [9.0, -1.0, -1.0, -1.0], "above"),  # insurance: pays in crashes
+    ([-0.3, -0.05, 0.08, 0.25], [-0.5, 0.0, 0.12, 0.3], "below"),  # leverage: worse in crashes, better otherwise
+])
+def test_breakeven_card_says_which_side_helps(patched, core, haven, side):
+    at = _seeded("stress_lab").run()
+    key, table, _ = at.session_state["dice_table"]
+    mine = table.assign(core=core, haven=haven)
+    at.session_state["dice_table"] = (key, mine, mine)
+    at.run()
+    card = {m.label: m for m in at.tabs[2].metric}
+    pi, p = scenarios.breakeven_crash_freq(mine["p"], mine["core"], mine["haven"]), mine["p"].to_numpy()
+    assert 0 < pi < 1 and f"helps {side} it" in card["Breakeven crash frequency"].delta
+    for share in (pi - 0.01, pi + 0.01):  # the card's side is the side where a sliver of the haven raises growth
+        q = np.r_[share, p[1:] / p[1:].sum() * (1 - share)]
+        assert scenarios.cost_effective(q, mine["core"], mine["haven"]) == ((share > pi) == (side == "above"))
 
 
 def test_stress_lab_rolling_windows_fill_on_a_long_sample(patched, monkeypatch):

@@ -147,15 +147,20 @@ def ce_plane(rows: pd.DataFrame | list[dict]) -> go.Figure:
     """The cost-effectiveness plane, one point per candidate (catalog.rank / evaluate rows):
     x = arith_cost_bp (the change in the mean calendar-year return, < 0 = an arithmetic cost), y =
     d_cagr_bp (the change in CAGR); the rejection region y <= 0 shaded. Every point is named on hover;
-    of the labels that would overlap it keeps the havens that raise CAGR, then the most extreme dCAGR."""
+    a label sits above or below its point, clear of the other points and labels, or is left out: first come the
+    havens that raise CAGR, then the most extreme dCAGR. Points at one spot (w* = 0) have no label."""
     df = pd.DataFrame(rows)
     x, y = df["arith_cost_bp"].to_numpy(float), df["d_cagr_bp"].to_numpy(float)
     span = [np.ptp(v[np.isfinite(v)]) or 1.0 if np.isfinite(v).any() else 1.0 for v in (x, y)]
+    # ponytail: label sizes guessed for a chart about 700 px wide, as shares of the data's range
+    half = df["candidate"].str.len().to_numpy(float) * 0.0065 * span[0]
     drawn: dict[int, float] = {}  # row -> its label's height
-    for i in np.lexsort((-np.abs(y), ~(y > 0))):  # ponytail: label boxes guessed as 20% x 6% of the data's range
-        for side in (0.04, -0.04) if y[i] > 0 else (0.04,):  # a haven that raises CAGR may be named below its point
-            at = y[i] + side * span[1]
-            if all(abs(x[i] - x[j]) > 0.2 * span[0] or abs(at - h) > 0.06 * span[1] for j, h in drawn.items()):
+    stacked = df.duplicated(["arith_cost_bp", "d_cagr_bp"], keep=False).to_numpy()
+    for i in np.lexsort((-np.abs(y), ~(y > 0))):
+        for at in () if stacked[i] else (y[i] + 0.04 * span[1], y[i] - 0.04 * span[1]):
+            points = (abs(x - x[i]) < half[i] + 0.01 * span[0]) & (abs(y - at) < 0.035 * span[1])
+            if not points.any() and all(abs(x[i] - x[j]) > half[i] + half[j] or abs(at - h) > 0.06 * span[1]
+                                        for j, h in drawn.items()):
                 drawn[i] = at
                 break
     fig = go.Figure(go.Scatter(

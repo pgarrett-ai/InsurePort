@@ -38,6 +38,8 @@ CASE_TABLES = ROOT / "figures" / "case_study_tables.md"
 SAMPLE_NAMES = {"sp500.csv": "S&P 500 index (total return)", "voo_bnd_60_40.csv": "60/40: VOO and BND",
                 "tech_concentrated.csv": "Concentrated tech: AAPL, MSFT, NVDA, AMZN, GOOGL"}
 KEEP = {"persist_state": "session"}  # for every keyed widget: Streamlit otherwise drops its value on a page switch
+BELOW_ALL = ("A year below -100% means that the portfolio refilled the sleeve within the year and lost that money too: "
+             "the figure is what the sleeve did to the portfolio's year, divided by its weight.")
 MIN_DAYS = 250  # a year: growth "a year" from less is an extrapolation, not a measurement
 MAX_UPLOAD = 1_000_000  # bytes: the holdings CSV is a trust boundary
 # build_sleeve's px: the catalog's ETF sources and the 60/40 reference's AGG

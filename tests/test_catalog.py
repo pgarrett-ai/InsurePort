@@ -398,6 +398,17 @@ def test_evaluate_short_or_crash_free_history_is_insufficient(monkeypatch):
     assert row["n_crashes_in_sample"] == 0 and row["verdict"] == "insufficient history"
 
 
+def test_evaluate_on_a_year_and_a_half_claims_no_odds_and_prints_no_nan():
+    core = CORE.loc["2018-06-01":"2019-11-29"]  # no full calendar year, one yearly rebalance
+    for key in ("universa_model", "put_spread"):
+        s, cal = catalog.build_sleeve(CANDIDATES[key], MKT, None, core, 1.0)
+        row = catalog.evaluate(CANDIDATES[key], core, s, cal, MKT, bootstrap_paths=200)
+        assert np.isnan(row["calm_year_bleed"]) and "nan" not in row["notes"]
+    toy = catalog.evaluate(TOY, core, _dominant(core), catalog.rebalance_calendar(core.index, "annual"), MKT,
+                           bootstrap_paths=200)
+    assert toy["w_star"] > 0 and np.isnan(toy["p_beat_10y"])  # two periods to resample: n/a, not 100%
+
+
 def test_evaluate_relever_is_labelled_and_raises_exposure():
     mkt, core = _history()
     toy = replace(TOY, w_grid=(0.02, 0.1, 0.5, 1.0))
@@ -653,6 +664,16 @@ def test_return_on_premium_counts_row_zero_and_rebalance_day_purchases():
     r = pd.Series([0.0, 0.0, -1.0, 2.0, 0.0], idx)
     r.attrs = {"premium_paid": pd.Series([1.0, 0.0, 1.0, 0.0, 0.0], idx)}
     assert catalog.return_on_premium(r, rf0, reb) == pytest.approx(0.5, rel=1e-12)
+
+
+def test_return_on_premium_is_na_when_a_refill_buys_options_off_the_books():
+    dao = CANDIDATES["dao_ch9"]  # its own calendar refills on the roll days, where every purchase is counted
+    s, cal = catalog.build_sleeve(dao, MKT, None, CORE, 1.0)
+    assert -1.05 < catalog.return_on_premium(s, MKT["rf"], cal)
+    s, cal = catalog.build_sleeve(replace(dao, rebalance="annual"), MKT, None, CORE, 1.0)
+    assert np.isnan(catalog.return_on_premium(s, MKT["rf"], cal))  # the year-end refill tops up held puts
+    s, cal = catalog.build_sleeve(CANDIDATES["universa_model"], MKT, None, CORE, 1.0)  # sells its puts first
+    assert np.isfinite(catalog.return_on_premium(s, MKT["rf"], cal))
 
 
 def test_rank_orders_tiers_then_dcagr_and_drops_private_keys():

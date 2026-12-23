@@ -79,28 +79,35 @@ with boot_tab:
     bcal = cal if len(cal) >= 2 else catalog.rebalance_calendar(nav.index, "annual")  # buy-and-hold: yearly periods
     per = backtest.period_returns(nav[[0.0, w_s]].pct_change().iloc[1:], bcal).dropna()
     ppy = max(1, round(len(per) / row["years"]))  # ponytail: mean periods a year; uneven "events" calendars blur it
-    with st.spinner("Block bootstrap (2,000 paths)..."):
-        boot = common.bootstrap_cached(per[0.0], scenarios.implied_haven(per[0.0], per[w_s], w_s), tuple(table.index),
-                                       ppy, (5, 10, 20), args.dd_cap)
-    for years in (5, 10, 20):
-        st.plotly_chart(charts.fan_chart(boot, years), key=f"fan:{years}")
-    st.caption(f"Stationary block bootstrap of {len(per)} rebalance periods ({ppy} a year), paired across w: the "
-               f"portfolio's periods at 0 and w = {w_s:.2%} give the haven's (refilled each period, {args.funding} "
-               "funding included), mixed back as (1 - w) core + w haven at every w.")
-    st.markdown("**The book's bootstrap**: 25 calendar years drawn with replacement, 10,000 paths, at "
-                f"w = {w_s:.2%}.")
+    if len(per) < catalog.MIN_PERIODS:
+        st.caption(f"No block bootstrap: the sample has {len(per)} rebalance periods, and it takes at least "
+                   f"{catalog.MIN_PERIODS} to resample.")
+    else:
+        with st.spinner("Block bootstrap (2,000 paths)..."):
+            boot = common.bootstrap_cached(per[0.0], scenarios.implied_haven(per[0.0], per[w_s], w_s),
+                                           tuple(table.index), ppy, (5, 10, 20), args.dd_cap)
+        for years in (5, 10, 20):
+            st.plotly_chart(charts.fan_chart(boot, years), key=f"fan:{years}")
+        st.caption(f"Stationary block bootstrap of {len(per)} rebalance periods ({ppy} a year), paired across w: the "
+                   f"portfolio's periods at 0 and w = {w_s:.2%} give the haven's (refilled each period, {args.funding} "
+                   "funding included), mixed back as (1 - w) core + w haven at every w.")
     a = metrics.full_year_returns(nav[[0.0, w_s]])
+    full = (f"{len(a)} full calendar years, {a.index[0]}-{a.index[-1]}" if len(a) > 1 else
+            f"one full calendar year, {a.index[0]}" if len(a) else "no full calendar year")
+    st.markdown("**The book's bootstrap**: 25 calendar years drawn with replacement, 10,000 paths, at "
+                f"w = {w_s:.2%}. The sample has {full}.")
     haven_y = scenarios.implied_haven(a[0.0], a[w_s], w_s)
     rows = {}
-    for mode in ("joint", "reshuffle", "no_crash"):
+    for mode in ("joint", "reshuffle", "no_crash") if len(a) else ():
         try:
             b = scenarios.book_bootstrap(a[0.0], haven_y, np.array([0.0, w_s]), mode=mode)
             rows[mode] = b.loc[round(w_s, 12), ["cagr_p5", "cagr_p50", "cagr_p95", "p_beat", "d_cagr_p50"]]
         except ValueError as e:
             st.caption(f"{mode}: n/a ({e})")
-    st.dataframe(pd.DataFrame(rows).T.rename_axis("mode").style.format("{:.2%}", na_rep="n/a"))
-    st.caption("joint: core and haven from the same year; reshuffle: from different years (an insurance payoff's "
-               "gain must vanish); no_crash: only years above -15%, the cost when no crash comes.")
+    if rows:
+        st.dataframe(pd.DataFrame(rows).T.rename_axis("mode").style.format("{:.2%}", na_rep="n/a"))
+        st.caption("joint: core and haven from the same year; reshuffle: from different years (an insurance payoff's "
+                   "gain must vanish); no_crash: only years above -15%, the cost when no crash comes.")
 
 with dice_tab:
     spx_annual = scenarios.load_sp500_annual()
@@ -131,8 +138,11 @@ with dice_tab:
             P, n = np.full((len(reg), 2), np.nan), np.zeros(len(reg), dtype=int)
         core_j, haven_j = P[:, 0], scenarios.implied_haven(P[:, 0], P[:, 1], w_s)
         st.caption(f"Mean full-calendar-year return of the core and of the haven (as the portfolio held it at "
-                   f"w = {w_s:.2%}) per regime over the sample "
+                   f"w = {w_s:.2%}) per regime; the sample has {full} "
                    f"({', '.join(f'{k}: {v} yr' for k, v in zip(reg['label'], n))}); fill empty regimes by hand.")
+        if (haven_j < -1.005).any():
+            st.caption(common.BELOW_ALL + " The dice apply it unchanged at every weight, so their Kelly weight and "
+                       "verdict can differ from the Frontier tab's, which come from the actual days.")
         ek = f"dice:estimated:{hash((args, common.fingerprint(core)))}"  # hand edits belong to this backtest only
     tbl = common.kept_editor(pd.DataFrame({"regime": reg["label"], "p": reg["freq"], "core": core_j, "haven": haven_j}),
                              "dice_table", ek, disabled=["regime"], hide_index=True, column_config={
@@ -153,13 +163,17 @@ with dice_tab:
         P = scenarios.book_portfolio_returns(cj, hj, w)
         k_w = scenarios.kelly_w(pj, cj, hj)
         st.plotly_chart(charts.dice_chart(w, scenarios.dice_growth(pj, P), scenarios.dice_arith(pj, P), k_w))
-        pi = scenarios.breakeven_crash_freq(pj, cj, hj)
+        pi, helps = scenarios.breakeven_crash_freq(pj, cj, hj), scenarios.cost_effective(pj, cj, hj)
+        above = helps == (pj[0] > pi)  # below it for a haven that does worse than the core in crashes
         col = common.cards()
         col.metric("Kelly w*", f"{k_w:.2%}")
-        col.metric("Cost-effective (G'(0) > 0)", "yes" if scenarios.cost_effective(pj, cj, hj) else "no")
-        col.metric("Breakeven crash frequency", "n/a" if np.isnan(pi) else f"{pi:.1%}", f"history {p_crash:.1%}",
-                   delta_color="off", delta_arrow="off", help="The share of crash years above which a small position "
-                   "raises growth. A larger one needs more: see the chart below.")
+        col.metric("Cost-effective (G'(0) > 0)", "yes" if helps else "no")
+        col.metric("Breakeven crash frequency", "n/a" if np.isnan(pi) else f"{pi:.1%}",
+                   ("" if np.isnan(pi) else f"helps {'above' if above else 'below'} it; ") + f"history {p_crash:.1%}",
+                   delta_color="off", delta_arrow="off", help=f"A small position {'raises' if helps else 'lowers'} "
+                   "growth at any share of crash years." if np.isnan(pi) else "A small position raises growth when the "
+                   f"share of crash years is {'above' if above else 'below'} this. A larger one needs "
+                   f"{'more' if above else 'fewer'}: see the chart below.")
         sweep = scenarios.crash_frequency_sweep(pj, cj, hj, np.array(sorted({0.0, round(k_w / 2, 4), round(k_w, 4)})))
         st.plotly_chart(charts.crash_freq_chart(sweep))
         st.caption("Each year resets to (1 - w) core + w haven. Regime frequencies: S&P 500 total return 1928 on "
@@ -171,7 +185,8 @@ with robust_tab:
         if excess[w_s].notna().any():
             st.plotly_chart(charts.rolling_chart(excess, w_s, years=years), key=f"rolling:{years}")
         else:
-            st.caption(f"No rolling {years}-year chart: the sample is shorter than {years} years.")
+            st.caption(f"No rolling {years}-year chart: one window takes {metrics.days_per_year(nav.index) * years:,} "
+                       f"daily returns and the sample has {len(nav) - 1:,}.")
     st.markdown("**Decades** (each from the previous decade's last close)")
     dec = backtest.subperiods(nav, w_s)
     names = {"cagr_0": "unhedged CAGR", "cagr_w": f"CAGR at w = {w_s:.2%}", "d_cagr": "dCAGR (bp/yr)"}

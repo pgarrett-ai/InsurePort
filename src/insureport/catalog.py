@@ -52,6 +52,7 @@ RELEVER_MAX_W = 1 / 3  # relever runs L = 1 / (1 - w) <= 1.5, the design's "hold
 OFFSETS = (5, 10, 15)  # roll-offset sweep, business days
 SHOCK, SHOCK_VIX = -0.20, (40.0, 55.0, 70.0)  # shock_pnl: the S&P 500 month, every VIX pillar at its end
 CALM_ROWS = 252  # shock_pnl's pre-shock state: the medians of mkt's last year, the same recent market as its spot
+MIN_PERIODS = 5  # fewer rebalance periods leave a block bootstrap nothing to resample: n/a
 BLEED_WARN = 0.026  # calm-year bleed warning, %/yr of NAV (Brown's gross-decay estimate; addendum section 3)
 TAIL_BOND, TAIL_BUDGET, TAIL_FEE = 0.90, 0.01, 0.006  # TAIL proxy: bond share of the non-put capital, puts / NAV a month, fee
 # Cambria TAIL calendar-year NAV returns (data-and-implementation Q7; addendum section 4)
@@ -485,10 +486,13 @@ def return_on_premium(sleeve_r: pd.Series, rf: pd.Series, rebalance: pd.Datetime
     fraction of the NAV at the time) x the sleeve's growth since the period start, except on a period's last row (a
     rebalance date), whose purchase is made with the refilled unit capital of the next period (x 1, after a
     wipe-out too); the result is the summed P&L over the summed premium. -1 = every premium dollar lost, 0 =
-    break-even. NaN without premium_paid attrs or premium spent. Not for overlays: their excess return includes the
-    core they hold."""
-    paid = sleeve_r.attrs.get("premium_paid")
+    break-even. NaN without premium_paid attrs or premium spent, and when a rebalance falls between purchases while
+    options are held (the coverage attr): that refill buys options at their mark, which premium_paid does not count.
+    Not for overlays: their excess return includes the core they hold."""
+    paid, held = sleeve_r.attrs.get("premium_paid"), sleeve_r.attrs.get("coverage")
     if paid is None or not paid.sum() > 0:
+        return np.nan
+    if held is not None and ((held > 0) & ~(paid > 0))[held.index.isin(rebalance)].any():
         return np.nan
     s = sleeve_r.copy()
     s.attrs = {}
@@ -720,9 +724,10 @@ def evaluate(
         # a haven without rolls has no "events": yearly blocks, not the whole sample as one
         blocks = rebalance if len(rebalance) >= 2 else rebalance_calendar(nav.index, "annual")
         per = backtest.period_returns(pair.pct_change().iloc[1:], blocks)
-        boot = scenarios.bootstrap(per["u"], per["h"], np.array([0.0, 1.0]), max(1, round(len(per) / years)),
-                                   horizons=(10,), n_paths=bootstrap_paths, seed=seed, dd_cap=dd_cap)
-        p_beat = float(boot.at[(10, 1.0), "p_beat"])
+        if len(per) >= MIN_PERIODS:
+            boot = scenarios.bootstrap(per["u"], per["h"], np.array([0.0, 1.0]), max(1, round(len(per) / years)),
+                                       horizons=(10,), n_paths=bootstrap_paths, seed=seed, dd_cap=dd_cap)
+            p_beat = float(boot.at[(10, 1.0), "p_beat"])
         ex10 = backtest.rolling_excess(nav[[0.0, w_star]], 10)[w_star].dropna()
         win10 = float((ex10 > 0).mean()) if len(ex10) else np.nan  # 10 calendar years can be < 2520 rows
 
@@ -759,8 +764,9 @@ def evaluate(
                      + " with VIX " + " / ".join(f"{v:g}" for v in shock) + " after it")
     if c.kind == "option" and c.spec.mode == "premium":
         bleed_p = calm_year_bleed(nav[w_p], nav[0.0], spx_annual)
-        notes.append(f"calm-year bleed {-bleed_p:.1%}/yr of NAV at w = {w_p:g}"
-                     + (f", above the {BLEED_WARN:.1%} warning" if -bleed_p > BLEED_WARN else ""))
+        if np.isfinite(bleed_p):  # NaN without a full calm calendar year
+            notes.append(f"calm-year bleed {-bleed_p:.1%}/yr of NAV at w = {w_p:g}"
+                         + (f", above the {BLEED_WARN:.1%} warning" if -bleed_p > BLEED_WARN else ""))
     critic = critic_view(sleeve_r, spx_r, mkt["rf"])
     launch = LAUNCH.get(c.source) if c.kind == "index" else None
     if launch and start < pd.Timestamp(launch):
