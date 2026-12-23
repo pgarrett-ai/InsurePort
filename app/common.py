@@ -445,7 +445,8 @@ def price_note(core: pd.Series, runs: list[EvalArgs]) -> None:
     share = []
     for a in runs:
         sleeve, _ = sleeve_cached(core, a.params, a.pricing, a.chain_path, a.cover)
-        share.append(f"{candidate_from_tuple(a.params).name} {(sleeve.attrs['fallback_quotes'] == 0).mean():.1%}")
+        real = sleeve.attrs["fallback_quotes"][sleeve.attrs["coverage"] > 0] == 0  # on the days with an option held
+        share.append(f"{candidate_from_tuple(a.params).name} {real.mean() if len(real) else 0:.1%}")
     note(f"Real quotes from {Path(runs[0].chain_path).name} where it has them. Days on which they priced every "
          f"option held: {', '.join(share)}. On the other days the model priced at least one option.")
 

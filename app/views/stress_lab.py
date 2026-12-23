@@ -50,7 +50,8 @@ w_s = held["w_eval"]  # every tab reads the haven at this one weight, as the cas
 start, end = nav.index[0], nav.index[-1]
 st.caption(f"{row['verdict']}: w* = {w_star:.2%}, dCAGR {row['d_cagr_bp']:+.0f} bp/yr over {start:%Y-%m-%d} to "
            f"{end:%Y-%m-%d} ({row['years']:.1f} years), {args.funding} funding."
-           + ("" if w_star > 0 else f" Held at {held['w_eval']:.2%} it changes growth by {held['d_cagr_bp']:+.0f} bp/yr."))
+           + ("" if w_star > 0 else f" Held at {held['w_eval']:.2%} it changes growth by {held['d_cagr_bp']:+.0f} bp/yr.")
+           + (f" Note: {catalog.REPLACES}." if w_star == 1 else ""))
 if c.model_priced:
     common.price_note(core, [args])
 common.launch_note(c, start)

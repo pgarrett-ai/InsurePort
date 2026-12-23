@@ -406,6 +406,10 @@ def test_a_best_weight_below_the_grid_is_noted():
     assert far["w_star"] == 0 and f"{catalog.COARSE}: w = 0.09 raises CAGR" in far["notes"]
     bad = catalog.evaluate(replace(TOY, w_grid=(0.9,)), core, haven - 0.02 * last, cal, mkt, bootstrap_paths=200)
     assert bad["w_star"] == 0 and catalog.COARSE not in bad["notes"]  # no weight helps: nothing to note
+    # a haven that wins at 100% is another portfolio, and the row says so
+    steady = pd.Series(0.0, idx).mask(last, 0.002)
+    whole = catalog.evaluate(replace(TOY, w_grid=(0.5, 1.0)), steady, 2 * steady, cal, mkt, bootstrap_paths=200)
+    assert whole["w_star"] == 1 and catalog.REPLACES in whole["notes"] and catalog.REPLACES not in near["notes"]
 
 
 def test_a_rejected_put_sleeve_is_compared_with_less_equity_at_its_own_weight():

@@ -30,7 +30,8 @@ LABELS = {"w_star": "best weight w*", "cagr_unhedged": "CAGR without it", "cagr_
           "d_cagr_vs_dd_matched_cash_bp": "vs T-bills at equal drawdown (bp/yr)",
           "beats_deleverage": "beats holding less equity", "calm_year_bleed": "change in calm-year return",
           "crash_payoff_mean": "change in crash return", "robustness": "robustness checks",
-          "critic_sleeve_cagr": "sleeve CAGR", "critic_sleeve_sharpe": "sleeve Sharpe", "critic_alpha": "sleeve alpha",
+          "critic_sleeve_cagr": "sleeve CAGR", "critic_sleeve_sharpe": "sleeve Sharpe",
+          "critic_alpha": "sleeve alpha (daily mean x 252)",
           "critic_beta": "sleeve beta", "dd_gap_vs_cagr_matched_cash": "drawdown saved vs T-bills at equal CAGR",
           "avg_premium_yr": "premium spent (% of NAV / yr)"}  # column headers; the frames keep the engine's names
 
@@ -154,6 +155,9 @@ if ev:
     fragile = table.loc[table["verdict"] == "cost-effective (fragile)", "candidate"]
     if len(fragile):
         st.caption(f"Fragile: {', '.join(fragile)} failed at least one robustness check (last column of the first table).")
+    whole = table.loc[table["w_star"] == 1, "candidate"]
+    if len(whole):
+        st.caption(f"{', '.join(whole)}: {catalog.REPLACES}. Compare the drawdowns in the first table.")
     if short:
         st.caption(f"{short} {'has' if short == 1 else 'have'} under 10 years of history between these dates, or no "
                    "crash in it, and so no verdict.")

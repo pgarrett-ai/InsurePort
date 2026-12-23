@@ -47,6 +47,7 @@ PRESET_W = {"universa_model": W_UNIVERSA, "universa_2023": 0.02, "dao_ch9": 0.00
 PUT_BASED = ("universa_model", "universa_2023", "dao_ch9", "put_spread", "prot_put", "collar", "pput_idx",
              "pput3m_idx", "cll_idx", "tail", "tail_proxy")
 COARSE = "the weight grid starts too high"  # evaluate's note when w* = 0 only because smaller weights were not tried
+REPLACES = "a weight of 100% replaces the portfolio: two portfolios compared, not insurance for this one"  # w* = 1
 UNIVERSA_LABEL = "self-reported, hypothetical, window-dependent"
 CASH_GRID = np.linspace(0, 1, 41)  # the T-bill frontier behind the AQR twins
 RELEVER_MAX_W = 1 / 3  # relever borrows w: L = 1 / (1 - w) <= 1.5, the design's "hold more equity" range
@@ -702,6 +703,8 @@ def evaluate(
     w_twin = w_cap if w_cap > 0 else w_eval({"candidate": c.key, "w_star": w_star, "w_scores": w_s, "_nav": nav})
     if np.isnan(w_cap):
         notes.append(f"no w meets the {dd_cap:.0%} drawdown cap: w_cap n/a, the AQR twins at w = {w_twin:g}")
+    if w_star == 1:
+        notes.append(REPLACES)
     if funding == "relever":
         notes.append(f"levered: 100% in the core plus the sleeve (and any equity it holds), bought with a loan at "
                      f"rf + 50 bp; gross exposure {1 + w_star:.3g}x")

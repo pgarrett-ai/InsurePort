@@ -678,7 +678,7 @@ def test_a_real_chain_run_says_how_much_of_it_the_model_priced(patched, monkeypa
     said = [c.value for c in at.caption if c.value.startswith("Provenance: Real quotes from one_day.csv")]
     a = at.session_state["evaluated"]["prot_put"]["args"]
     sleeve, _ = common.sleeve_cached(at.session_state["core_r"], a.params, a.pricing, a.chain_path, a.cover)
-    share = (sleeve.attrs["fallback_quotes"] == 0).mean()
+    share = (sleeve.attrs["fallback_quotes"][sleeve.attrs["coverage"] > 0] == 0).mean()  # not the days before a roll
     assert share < 0.1 and len(said) == 1 and f"{CANDIDATES['prot_put'].name} {share:.1%}." in said[0]
     assert "Gold" not in said[0] and not any("not traded quotes" in c.value for c in at.caption)
 
@@ -814,6 +814,21 @@ def test_a_fragile_pass_is_named_under_the_headline(patched, monkeypatch):
     at.button(key="evaluate").click().run()
     assert not at.exception and "1 of 2 havens passes the test" in [h.value for h in at.subheader]
     assert any(c.value.startswith(f"Fragile: {CANDIDATES['gold'].name} failed") for c in at.caption)
+
+
+def test_a_pass_at_100_percent_is_called_another_portfolio(patched):
+    p = Portfolio({"SPY": 0.1, "CASH": 0.9}, 1_000_000.0)  # nearly all cash: gold's best weight is all of it
+    core = portfolio.core_returns(p, fake_prices(("SPY",)), MKT["rf"])[0]
+    for page, start in (("candidates", f"{CANDIDATES['gold'].name}: "), ("stress_lab", "")):
+        at = _page(page)
+        at.session_state["portfolio"], at.session_state["core_r"], at.session_state["proxied"] = p, core, []
+        at.session_state["picks"], at.session_state["stress_candidate"] = ["gold", "tbills"], "gold"
+        at.run()
+        if page == "candidates":
+            at.button(key="evaluate").click().run()
+            assert at.session_state["evaluated"]["gold"]["row"]["w_star"] == 1
+        assert not at.exception
+        assert sum(start in c.value and catalog.REPLACES in c.value for c in at.caption) == 1
 
 
 def test_return_on_premium_is_na_under_a_band(patched):
