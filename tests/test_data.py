@@ -194,7 +194,8 @@ def test_seam_bodies_with_stubbed_transport(monkeypatch):
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
     assert data._http_text("https://example.invalid/x.csv") == "DATE,X\n"  # BOM stripped
-    assert seen["ua"] and seen["timeout"] == 30
+    # no custom User-Agent: FRED hangs until the timeout on "Mozilla/5.0 (...)" and answers urllib's own header
+    assert seen["ua"] is None and seen["timeout"] == 30
 
     today = pd.Timestamp.now("America/New_York").normalize()  # in-progress bar: must be dropped
     idx = pd.date_range("2020-01-02", periods=2, tz="America/New_York").append(pd.DatetimeIndex([today]))

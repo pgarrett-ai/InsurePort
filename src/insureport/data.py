@@ -47,11 +47,11 @@ def _yf_download(tickers: list[str], start: str, field: str = "Close") -> pd.Dat
 
 
 def _http_text(url: str) -> str:
-    """SEAM. GET `url` (stdlib urllib, follows redirects) with a User-Agent and a 30 s timeout."""
+    """SEAM. GET `url` (stdlib urllib, follows redirects) with a 30 s timeout. No custom User-Agent: FRED never
+    answers "Mozilla/5.0 (...)" from a script, which left a first run without its required rf series."""
     if os.environ.get("INSUREPORT_OFFLINE") == "1":
         raise RuntimeError(f"INSUREPORT_OFFLINE=1: refusing GET {url}")
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (InsurePort research tool)"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with urllib.request.urlopen(urllib.request.Request(url), timeout=30) as resp:
         return resp.read().decode("utf-8-sig")
 
 
