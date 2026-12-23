@@ -181,7 +181,7 @@ Every w* of 0 was checked at a tenth of the candidate's smallest grid weight too
 
 ## t03b_sleeve_scores: sleeve scores at w_scores (w*, or the smallest grid weight), portfolio points
 
-shock20_pnl: an S&P 500 portfolio's P&L over a -20% month with VIX at 55 after it, the same on every core; at 3.33% where the grid holds it, else at w_scores.
+shock20_pnl: an S&P 500 portfolio's P&L over a -20% month with VIX at 55 after it, whatever the core; at 3.33% where the grid holds it, else at w_scores.
 
 | core | candidate | w_scores | calm_year_bleed | crash_payoff_mean | crash_payoff_fast | crash_payoff_slow | avg_premium_yr | avg_coverage | attr_crash_bp | attr_noncrash_bp | shock20_pnl |
 |---|---|---|---|---|---|---|---|---|---|---|---|

@@ -616,7 +616,7 @@ The tiers are InsurePort's own construction from the book's base case and the cr
 Each evaluation shows two views side by side.
 
 - **Portfolio view (Spitznagel):** w*, CAGR unhedged and at w*, dCAGR, maximum drawdowns, the block bootstrap's P(beat) at 10 years, the book bootstrap's median dCAGR, the rolling 10-year win rate, the calm-year bleed and the mean crash payoff.
-- **Critic view (AQR):** the sleeve on its own (`catalog.critic_view`: its CAGR, Sharpe ratio on excess returns over T-bills, and the alpha and beta of its daily excess return on the S&P 500's), the divested twin's drawdown gap and `beats_deleverage`.
+- **Critic view (AQR):** the sleeve on its own (`catalog.critic_view`: its CAGR, Sharpe ratio on excess returns over T-bills, and the alpha and beta of its daily excess return on the S&P 500's; alpha is the mean daily intercept times 252, which ignores compounding, so a sleeve that keeps losing most of its capital can still show a positive one), the divested twin's drawdown gap and `beats_deleverage`.
 
 Each `catalog.evaluate` row also carries the CAGR and maximum drawdown of two benchmarks over the same sample, the S&P 500 TR and a 60/40 (S&P 500 TR / AGG, annual), in its `bench_*` columns; the app's ranking tables do not show them. When the views disagree, both are shown and neither wins.
 
@@ -630,7 +630,7 @@ The same option P&L can be quoted on three bases. Only the first is the objectiv
 
 ### 8.6 Other scores
 
-At w_scores (w*, or the smallest grid weight when w* = 0), in portfolio points: the mean crash-window payoff, split into fast and slow crashes; the calm-year bleed (mean yearly return difference in years the S&P 500 was above -15%); the average premium spent a year and the average option coverage; the attribution of the mean yearly difference to crash-bin and other years (the two add up to it); and the change in daily beta to the S&P 500 (d_beta), which shows when a gain comes from added equity exposure. For the put presets: the P&L of an S&P 500 portfolio holding the hedge (whatever portfolio is loaded, so table t03b repeats it on every core) over a one-month -20% fall with every VIX pillar ending at 40, 55 or 70 (`catalog.shock_pnl`, from the median market state of the panel's last year), and for premium presets a warning when the calm-year bleed passes 2.6% of NAV a year. These two are computed at 3.33% for the presets whose grid holds it (the Universa model and the put spread), else at w_scores.
+At w_scores (w*, or the smallest grid weight when w* = 0), in portfolio points: the mean crash-window payoff, split into fast and slow crashes; the calm-year bleed (mean yearly return difference in years the S&P 500 was above -15%); the average premium spent a year and the average option coverage; the attribution of the mean yearly difference to crash-bin and other years (the two add up to it); and the change in daily beta to the S&P 500 (d_beta), which shows when a gain comes from added equity exposure. For the put presets: the P&L of an S&P 500 portfolio holding the hedge (whatever portfolio is loaded, so table t03b has the same figure on every core at the same weight) over a one-month -20% fall with every VIX pillar ending at 40, 55 or 70 (`catalog.shock_pnl`, from the median market state of the panel's last year), and for premium presets a warning when the calm-year bleed passes 2.6% of NAV a year. These two are computed at 3.33% for the presets whose grid holds it (the Universa model and the put spread), else at w_scores.
 
 ## 9. Case-study summary
 

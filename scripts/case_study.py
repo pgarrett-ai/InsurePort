@@ -596,7 +596,7 @@ def main() -> None:
           f"{', '.join(coarse) or 'none'}.")
     table("t03b_sleeve_scores", "sleeve scores at w_scores (w*, or the smallest grid weight), portfolio points",
           sleeve_score_table(rows), "shock20_pnl: an S&P 500 portfolio's P&L over a -20% month with VIX at "
-                                    f"{catalog.SHOCK_VIX[1]:g} after it, the same on every core; at 3.33% where the grid "
+                                    f"{catalog.SHOCK_VIX[1]:g} after it, whatever the core; at 3.33% where the grid "
                                     "holds it, else at w_scores.")
     ce = ce_table(rows)
     table("t03c_ce_plane", "the cost-effectiveness plane at w_eval: arithmetic cost, volatility tax saved, dCAGR", ce)
