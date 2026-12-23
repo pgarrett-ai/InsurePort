@@ -225,12 +225,12 @@ def verdict_matrix(frontier: pd.DataFrame) -> pd.DataFrame:
 
 
 def aqr_table(rows: dict) -> pd.DataFrame:
-    """Experiment 4: the AQR twins at w_twin (w_cap, or w* when no weight meets the cap): the CAGR gap to the T-bill
+    """Experiment 4: the AQR twins at w_twin (w_cap, or w_eval when that is n/a or 0): the CAGR gap to the T-bill
     frontier at equal max drawdown, the CAGR-matched T-bill weight, its max drawdown and the drawdown gap (> 0: the
     candidate falls less for the same growth), beats_deleverage; then the critic's stand-alone sleeve view."""
     recs = []
     for r in rows.values():
-        w = r["w_star"] if np.isnan(r["w_cap"]) else r["w_cap"]
+        w = r["w_twin"]
         twin = backtest.cagr_matched_cash_dd(r["_table"], r["_cash"], w)
         recs.append({"core": r["core"], "candidate": r["candidate"], "w_star": r["w_star"], "w_cap": r["w_cap"],
                      "w_twin": w, "d_cagr_vs_dd_matched_cash_bp": r["d_cagr_vs_dd_matched_cash_bp"],
@@ -246,7 +246,7 @@ def relever_table(carve: dict, relever: dict) -> pd.DataFrame:
     """Experiment 5: for every (core, candidate) of `relever`, its carve-out row and its relever row (the core
     levered to 1 / (1 - w), financed at rf + 50 bp) side by side."""
     cols = ["funding", "w_star", "gross_exposure", "cagr_star", "d_cagr_bp", "maxdd_star",
-            "d_cagr_vs_dd_matched_cash_bp", "beats_deleverage", "verdict"]
+            "w_twin", "d_cagr_vs_dd_matched_cash_bp", "beats_deleverage", "verdict"]
     return _pick({(k, f): r for k in relever for f, r in (("carve_out", carve[k]), ("relever", relever[k]))}, cols)
 
 

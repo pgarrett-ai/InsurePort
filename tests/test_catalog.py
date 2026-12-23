@@ -305,7 +305,7 @@ def test_evaluate_scores_at_the_kelly_weight_and_compares_twins_at_the_cap():
     assert row["d_cagr_bp"] == pytest.approx(1e4 * (t.at[0.1, "cagr"] - t.at[0.0, "cagr"]), rel=1e-12)
     assert row["d_cagr_vs_dd_matched_cash_bp"] == pytest.approx(1e4 * backtest.dd_matched_cash_gap(t, cash, 0.02))
     assert row["dd_gap_vs_cagr_matched_cash"] == pytest.approx(backtest.cagr_matched_cash_dd(t, cash, 0.02)["maxdd_gap"])
-    # no weight meets a 5% cap: w_cap is n/a and the twins fall back to w*
+    # no weight meets a 5% cap: w_cap is n/a and the twins fall back to the weight held, here w*
     row = catalog.evaluate(TOY, core, _dominant(core), cal, mkt, dd_cap=0.05, cash_table=cash, bootstrap_paths=200)
     t = row["_table"]
     assert row["w_star"] == 0.1 and np.isnan(row["w_cap"]) and "w_cap n/a" in row["notes"]
@@ -383,8 +383,19 @@ def test_evaluate_cash_sleeve_is_not_cost_effective():
     row = catalog.evaluate(CANDIDATES["tbills"], core, sleeve, cal, mkt, bootstrap_paths=300)
     assert row["maxdd_unhedged"] > -0.30 and row["w_star"] == 0 and row["d_cagr_bp"] == 0
     assert row["verdict"] == "not cost-effective" and not row["beats_deleverage"]
+    assert row["w_cap"] == 0 and row["w_twin"] == 0.05  # the core meets the cap: no twin at 0%, which is the core itself
     assert np.isnan(row["p_beat_10y"]) and np.isnan(row["rolling10_win_rate"])  # nothing tested at w* = 0: n/a
     assert "smallest grid weight" in row["notes"] and row["calm_year_bleed"] < 0  # scored at w = 0.05
+
+
+def test_a_rejected_put_sleeve_is_compared_with_less_equity_at_its_own_weight():
+    c = replace(CANDIDATES["universa_model"], w_grid=(0.01, catalog.W_UNIVERSA))
+    s, cal = catalog.build_sleeve(c, MKT, None, CORE, 1.0)
+    row = catalog.evaluate(c, CORE, s, cal, MKT, dd_cap=0.05, bootstrap_paths=200)
+    assert row["w_star"] == 0 and np.isnan(row["w_cap"]) and row["w_twin"] == catalog.W_UNIVERSA
+    gap = backtest.dd_matched_cash_gap(row["_table"], row["_cash"], catalog.W_UNIVERSA)
+    assert gap != 0 and row["d_cagr_vs_dd_matched_cash_bp"] == pytest.approx(1e4 * gap, nan_ok=True)  # not 0 by design
+    assert "AQR twins at w = 0.0333" in row["notes"]
 
 
 def test_evaluate_short_or_crash_free_history_is_insufficient(monkeypatch):
@@ -753,6 +764,12 @@ def test_shock_pnl_at_the_addendum_calm_day():
     # state away from the addendum (above), so a pricer change that drifts further fails here, not only the pin
     for v, want in zip(catalog.SHOCK_VIX, (-0.115, -0.083, -0.032)):
         assert pnl[v] == pytest.approx(want, abs=0.04), v
+
+
+def test_shock_pnl_follows_the_shifted_rolls():
+    c, w = CANDIDATES["universa_model"], catalog.W_UNIVERSA
+    base, later = catalog.shock_pnl(c, MKT, w), catalog.shock_pnl(c, MKT, w, pricing_kw={"offset_bdays": 5})
+    assert later == pytest.approx(base, abs=0.003)  # still one roll to the next; mid-month it was points lower
 
 
 def test_shock_pnl_of_the_universa_preset():

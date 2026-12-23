@@ -529,7 +529,8 @@ def shock_pnl(
     if c.spec is None:
         raise ValueError(f"{c.key}: shock_pnl needs an option spec")
     idx = pd.bdate_range("2001-03-01", periods=300)
-    i0, i1 = idx.get_indexer(sleeves.roll_dates(idx, c.spec.roll_every_months, when=c.spec.roll_when)[-2:])
+    rolls = sleeves.roll_dates(idx, c.spec.roll_every_months, (pricing_kw or {}).get("offset_bdays", 0), c.spec.roll_when)
+    i0, i1 = idx.get_indexer(rolls[-2:])
     vols = sleeves._VOLS  # ponytail: private name; renaming it touches test_replicate, outside this slice
     calm = mkt.reindex(columns=[*vols, "skew", "rf", "q"]).iloc[-CALM_ROWS:].median()
     k = np.clip((np.arange(len(idx)) - i0) / (i1 - i0), 0.0, 1.0)  # 0 up to the shock's start, 1 from its end
@@ -629,9 +630,10 @@ def evaluate(
       bench_6040_cagr / _maxdd (60% S&P 500 TR / 40% AGG, the DGS10 proxy before AGG, rebalanced at
       year-end; NaN and noted unless px has AGG, and DGS10 when the sample starts before AGG);
     - the AQR twins against the T-bill frontier (cash_table, else computed on the sample over CASH_GRID,
-      carve-out, same calendar and policy), at w_cap (w* when it is NaN, noted): d_cagr_vs_dd_matched_cash_bp
+      carve-out, same calendar and policy), at w_twin = w_cap, or w_eval when that is NaN (noted) or 0 (a
+      0% sleeve is the core itself: nothing to compare): d_cagr_vs_dd_matched_cash_bp
       (backtest.dd_matched_cash_gap), dd_gap_vs_cagr_matched_cash (backtest.cagr_matched_cash_dd's
-      maxdd_gap, the divested twin), beats_deleverage (that weight > 0 and the first > 0);
+      maxdd_gap, the divested twin), beats_deleverage (the first > 0);
     - p_beat_10y: P(10-year CAGR h > u) in scenarios.bootstrap of the two NAVs' rebalance-period returns
       (rebalanced to h at each period end, as the engine is), bootstrap_paths paths, seed;
       d_cagr_p50_bp / d_cagr_nocrash_bp: median 25-year dCAGR of scenarios.book_bootstrap (joint /
@@ -687,14 +689,14 @@ def evaluate(
     start, end = nav.index[0], nav.index[-1]
     years = (end - start).days / 365.25
     w_star, w_cap = backtest.best_allocation(table, None), backtest.best_allocation(table, dd_cap)
-    w_twin = w_star if w_cap is None else w_cap
-    if w_cap is None:
-        w_cap = np.nan
-        notes.append(f"no w meets the {dd_cap:.0%} drawdown cap: w_cap n/a, the AQR twins at w*")
+    w_cap = np.nan if w_cap is None else w_cap
     positive = table.index[table.index > 0]
     w_s = w_star if w_star > 0 or positive.empty else float(positive.min())
     if w_s != w_star:
         notes.append(f"w* = 0: sleeve scores at w = {w_s:g}, the smallest grid weight")
+    w_twin = w_cap if w_cap > 0 else w_eval({"candidate": c.key, "w_star": w_star, "w_scores": w_s, "_nav": nav})
+    if np.isnan(w_cap):
+        notes.append(f"no w meets the {dd_cap:.0%} drawdown cap: w_cap n/a, the AQR twins at w = {w_twin:g}")
     if funding == "relever":
         notes.append(f"levered: the core at 1 / (1 - w) (100% equity) plus the sleeve (and any equity it holds), "
                      f"financed at rf + 50 bp; gross exposure {1 + w_star:.3g}x")
@@ -821,7 +823,7 @@ def evaluate(
         "maxdd_star": float(h["max_dd"]), "calmar_star": float(h["calmar"]), "worst_year_star": float(h["worst_year"]),
         **bench, "d_cagr_vs_dd_matched_cash_bp": dd_gap * 1e4,
         "dd_gap_vs_cagr_matched_cash": backtest.cagr_matched_cash_dd(table, cash_table, w_twin)["maxdd_gap"],
-        "beats_deleverage": bool(w_twin > 0 and dd_gap > 0), "p_beat_10y": p_beat,
+        "w_twin": w_twin, "beats_deleverage": bool(dd_gap > 1e-9), "p_beat_10y": p_beat,
         "d_cagr_p50_bp": d50 * 1e4, "d_cagr_nocrash_bp": book("no_crash") * 1e4, "rolling10_win_rate": win10,
         "w_scores": w_s, "crash_payoff_mean": float(payoff.mean()) if crash else np.nan,
         "crash_payoff_fast": float(payoff[speed == "fast"].mean()) if (speed == "fast").any() else np.nan,
