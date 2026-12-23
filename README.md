@@ -38,7 +38,7 @@ The app's charts and the case study's figures come from the same chart builders 
 
 ![PPUT replica against the Cboe index](figures/cs_09_replication_pput.png)
 
-The Portfolio page is a holdings editor and has no chart.
+The Overview page draws its two charts from the case study's tables, and the Portfolio page is a holdings editor with no chart.
 
 ## Stack
 
@@ -58,7 +58,7 @@ pip install -e ".[dev]"
 streamlit run app/streamlit_app.py
 ```
 
-The app opens on the Portfolio page. Pick a sample from `samples/` or upload a CSV with a `ticker` column and either `weight` or `shares` (a `CASH` row is cash; at most 50 rows and 1 MB), click **Build**, then work through Diagnostics, Candidates and Stress lab. The settings sidebar holds the dates, the drawdown cap, costs, funding and the pricing knobs.
+The app opens on an Overview: the case study's answer, what the Universa-style hedge cost and bought, and a slider for how often crashes would have to come for it to pay. It reads committed files only, so it needs no network. The live pages (Portfolio, Diagnostics, Candidates, Stress lab) open on the S&P 500 and work on any portfolio: pick a sample on the Portfolio page or upload a CSV with a `ticker` column and either `weight` or `shares` (a `CASH` row is cash; at most 50 rows and 1 MB), click **Build**, then work through Diagnostics, Candidates and Stress lab. The settings sidebar holds the dates, the drawdown cap, costs, funding and the pricing knobs.
 
 The first run downloads the market panel (13 series from Yahoo Finance, Cboe and FRED) into `data/`, which is gitignored; the haven ETFs and your tickers follow as the pages need them. Each series is refreshed after 20 hours. When a download fails the app uses the cached copy and logs a warning.
 
@@ -80,7 +80,7 @@ python scripts/case_study.py        # CASE_STUDY.md's tables and figures: figure
 pytest -q
 ```
 
-372 tests, offline by construction. `tests/conftest.py` sets `INSUREPORT_OFFLINE=1`, which makes both network seams in `src/insureport/data.py` raise, and points the cache at a temporary directory. I/O is monkeypatched, the market tests run on a committed 2018-2019 fixture panel, and each Streamlit page has a smoke test through `streamlit.testing`. The suite runs in about a minute.
+381 tests, offline by construction. `tests/conftest.py` sets `INSUREPORT_OFFLINE=1`, which makes both network seams in `src/insureport/data.py` raise, and points the cache at a temporary directory. I/O is monkeypatched, the market tests run on a committed 2018-2019 fixture panel, and each Streamlit page has a smoke test through `streamlit.testing`. The suite runs in about a minute.
 
 ## Data sources and coverage
 
