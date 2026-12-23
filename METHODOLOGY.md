@@ -321,7 +321,7 @@ Cambria's TAIL ETF has traded only since 2017, so the catalog also rebuilds its 
 |---|---|---|---|---|
 | `universa_model` | insurance | On the first trading day of each month, a tranche of 30% out-of-the-money SPX puts on the third monthly expiry (about 11 weeks), sold two rolls later with 14 to 18 days left (11 when the month opens on a Friday market holiday). Budget: 6% of the sleeve's year-end NAV a month, 0.20% of portfolio NAV at w = 3.33%. Year-end harvest into T-bills. No profit-taking trigger. | 0.25% to 6% in 0.25% steps, and 3.33% | year-end |
 | `universa_2023` | insurance | The same sleeve at 98/2 (display preset) | 2% | quarter-end |
-| `dao_ch9` | insurance | 2-month SPX puts at \|delta\| 0.005, sold after a month; each roll spends the sleeve's cash and the portfolio resets at each roll (0.5% of NAV a month at w = 0.5%) | 0.05% to 2% | each roll |
+| `dao_ch9` (in the app, *Deep OTM puts 99.5/0.5*) | insurance | 2-month SPX puts at \|delta\| 0.005, sold after a month; each roll spends the sleeve's cash and the portfolio resets at each roll (0.5% of NAV a month at w = 0.5%) | 0.05% to 2% | each roll |
 | `put_spread` | insurance | Long 10% / short 25% out-of-the-money puts on `universa_model`'s calendar and budget | as `universa_model` | year-end |
 | `prot_put` | insurance | Overlay: 5% out-of-the-money one-month puts held to expiry, on coverage = the core's downside beta | 5% to 100% | each roll |
 | `collar` | insurance | Overlay: a 3-month 95% put every third month and a one-month 110% call sold monthly, coverage = downside beta | 5% to 100% | each roll |
