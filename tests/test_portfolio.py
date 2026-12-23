@@ -46,6 +46,24 @@ def test_parse_case_whitespace_and_percent_weights():
     assert portfolio.to_portfolio(exact).weights == pytest.approx({"A": 2 / 3, "B": 1 / 3})
 
 
+def test_parse_percent_signs():
+    assert portfolio.parse_holdings("ticker,weight\nSPY,60%\nBND,40 %\n")["weight"].tolist() == [0.6, 0.4]
+    assert portfolio.parse_holdings("ticker,weight\nSPY,1%\n")["weight"].tolist() == [0.01]  # not 100%
+    with pytest.raises(ValueError, match="same way"):
+        portfolio.parse_holdings("ticker,weight\nSPY,60%\nBND,0.4\n")
+    with pytest.raises(ValueError, match="non-numeric shares"):
+        portfolio.parse_holdings("ticker,shares\nSPY,60%\n")
+
+
+def test_parse_skips_blank_rows():
+    df = portfolio.parse_holdings("ticker,weight\nVOO,0.6\n,\n ,  \nBND,0.4\n,\n")
+    assert df["ticker"].tolist() == ["VOO", "BND"] and df["weight"].tolist() == [0.6, 0.4]
+    with pytest.raises(ValueError, match="no holdings rows"):
+        portfolio.parse_holdings("ticker,weight\n,\n")
+    with pytest.raises(ValueError, match="bad ticker"):  # a weight without its ticker is a mistake, not a blank row
+        portfolio.parse_holdings("ticker,weight\nVOO,0.6\n,0.4\n")
+
+
 def test_shares_csv_cash_row_and_cash_dollars():
     df = portfolio.parse_holdings("Ticker,Shares\nvoo,10\nqqq,5\nCASH,500\n")
     assert list(df.columns) == ["ticker", "shares"]

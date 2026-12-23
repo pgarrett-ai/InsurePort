@@ -71,20 +71,21 @@ def test_cached_writes_parquet_and_second_call_skips_fetch(tmp_path, monkeypatch
     first = data._cached("yfinance", "^ABC", fetch)
     second = data._cached("yfinance", "^ABC", fetch)
     assert len(calls) == 1
-    assert (tmp_path / "yfinance" / "ABC.parquet").exists()
-    assert list(pd.read_parquet(tmp_path / "yfinance" / "ABC.parquet").columns) == ["value"]
+    path = tmp_path / "yfinance" / "^ABC.parquet"  # the caret stays: ABC is another ticker, not this index
+    assert list(pd.read_parquet(path).columns) == ["value"]
+    assert data._cached("yfinance", "ABC", lambda: _series(9.0)).tolist() == [9.0]
     pd.testing.assert_series_equal(first, second)
     assert second.tolist() == [1.0, 2.0, 3.0]
 
 
-@pytest.mark.parametrize("hours,expected", [(19, [20.0, 21.0]), (21, [30.0])])
+@pytest.mark.parametrize("hours,expected", [(19, [20.0, 21.0]), (21, [30.0, 31.0])])
 def test_cache_refreshes_only_after_20h(tmp_path, monkeypatch, hours, expected):
     monkeypatch.setenv("INSUREPORT_DATA_DIR", str(tmp_path))
     data._cached("cboe", "VIX", lambda: _series(20.0, 21.0))
     path = tmp_path / "cboe" / "VIX.parquet"
     old = time.time() - hours * 3600
     os.utime(path, (old, old))
-    assert data._cached("cboe", "VIX", lambda: _series(30.0)).tolist() == expected
+    assert data._cached("cboe", "VIX", lambda: _series(30.0, 31.0)).tolist() == expected
     assert pd.read_parquet(path)["value"].tolist() == expected
     assert (time.time() - path.stat().st_mtime < 3600) == (hours > 20)  # rewritten only when stale
 
@@ -112,6 +113,21 @@ def test_stale_cache_returned_when_refresh_fails(tmp_path, monkeypatch, caplog, 
     assert s.tolist() == [20.0, 21.0]
     assert "stale" in caplog.text
     assert pd.read_parquet(path)["value"].tolist() == [20.0, 21.0]  # never clobbered
+
+
+@pytest.mark.parametrize("cut", [slice(-60, None), slice(0, 200), slice(None, None, 2)], ids=["tail", "head", "gaps"])
+def test_truncated_refresh_keeps_the_cache(tmp_path, monkeypatch, caplog, cut):
+    monkeypatch.setenv("INSUREPORT_DATA_DIR", str(tmp_path))
+    full = _series(*range(250))
+    data._cached("fred", "DTB3", lambda: full)
+    path = tmp_path / "fred" / "DTB3.parquet"
+    os.utime(path, (time.time() - 21 * 3600,) * 2)
+    with caplog.at_level(logging.WARNING, logger="insureport.data"):
+        assert len(data._cached("fred", "DTB3", lambda: full.iloc[cut])) == 250
+    assert "truncated" in caplog.text and len(pd.read_parquet(path)) == 250
+    longer = _series(*range(251)).drop(full.index[7])  # one print withdrawn, one day added: a normal refresh
+    assert len(data._cached("fred", "DTB3", lambda: longer)) == 250 and len(pd.read_parquet(path)) == 250
+    assert pd.read_parquet(path).index[-1] == longer.index[-1]
 
 
 def test_no_cache_and_fetch_fails_returns_empty(tmp_path, monkeypatch, caplog):
@@ -288,7 +304,8 @@ def test_load_market_panel(tmp_path, monkeypatch):
     _fake_sources(monkeypatch, tmp_path)
     m = data.load_market("1999-01-01")
     assert list(m.columns) == [
-        "spx", "spx_open", "spxtr", "vix", "vix9d", "vix3m", "vix6m", "vix1y", "skew", "rf", "q", "pput", "cll", "vxth"
+        "spx", "spx_open", "spxtr", "vix", "vix9d", "vix3m", "vix6m", "vix1y", "skew", "rf", "q", "pput", "cll", "vxth",
+        "mom12",
     ]
     assert m.index.equals(IDX)  # ^GSPC days only: Saturday VIX, SKEW, TR and DTB3 prints add no row
     assert np.allclose(m["spx"], PX)
@@ -325,6 +342,8 @@ def test_load_market_start_slices_after_lookback(tmp_path, monkeypatch):
     m = data.load_market(str(IDX[400].date()))
     assert m.index[0] == IDX[400] and len(m) == N - 400
     assert m["q"].iloc[0] == pytest.approx(0.02, abs=1e-12)  # lookback reaches before `start`
+    full = data.load_market("1999-01-01")
+    assert m["mom12"].iloc[0] == full["mom12"].iloc[400] and np.isfinite(m["mom12"].iloc[0])  # and the trend signal's
 
 
 _PX_DROP = PX.where(T < N - 1, PX * 0.96)  # -4% close on the last day
