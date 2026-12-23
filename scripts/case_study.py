@@ -597,7 +597,8 @@ def main() -> None:
     table("t03b_sleeve_scores", "sleeve scores at w_scores (w*, or the smallest grid weight), portfolio points",
           sleeve_score_table(rows), "shock20_pnl: an S&P 500 portfolio's P&L over a -20% month with VIX at "
                                     f"{catalog.SHOCK_VIX[1]:g} after it, whatever the core; at 3.33% where the grid "
-                                    "holds it, else at w_scores.")
+                                    "holds it, else at w_scores. calm_year_bleed: the mean change in years with the "
+                                    "S&P 500 above -15%; 2020 is one, and it alone lifts the Dao preset's mean to about 0.")
     ce = ce_table(rows)
     table("t03c_ce_plane", "the cost-effectiveness plane at w_eval: arithmetic cost, volatility tax saved, dCAGR", ce)
     table("t04_aqr", "the AQR tests: hold less equity at equal drawdown or equal CAGR; the critic's view", aqr_table(rows))

@@ -137,7 +137,7 @@ Each series is cached as one parquet file at `{INSUREPORT_DATA_DIR}/{source}/{ke
 ### 2.8 Known data issues
 
 - **The `^GSPC` open.** It is the 9:30 index print, a stale proxy for Cboe's settlement value: it equals the previous close on 60-96% of days before 2005, 31% in 2005-09, 10% in 2010-15 and none from 2016 (`data.load_market`). On 175 of the 312 PPUT roll days from 1990 to 2015 it equals the previous close, and on 0 of the 129 later ones (`figures/validation_table.md`).
-- **One-day glitches.** Yahoo's 2019-07-03 `^SP500TR` print gives q = 0.0144 against about 0.020 around it; q is a one-day estimate and shows such glitches.
+- **One-day glitches.** Yahoo's 2019-07-03 `^SP500TR` print gives q = 0.0144 against about 0.020 around it; q is a one-day estimate and shows such glitches. Cboe's PPUT3M file prints 111.35 on 2004-05-04 between 99.86 and 100.15: the spike reverses the next day and stays in the series, where it adds to the index's daily volatility (cs_09).
 - **Cboe file breaks.** Cboe's CLL file steps -19.8% on 2009-10-16 with the S&P 500 down 0.8%, and holds likely bad put marks on 2020-02-28 and 2020-03-02 (section 5.2). Forward-filled Cboe gaps would read as unchanged prints; the validation drops them.
 - **SKEW methodology.** Cboe announced in 2025 that it would change the SKEW calculation [Cboe 2025]. The tool uses the published series as it is.
 
@@ -630,7 +630,7 @@ The same option P&L can be quoted on three bases. Only the first is the objectiv
 
 ### 8.6 Other scores
 
-At w_scores (w*, or the smallest grid weight when w* = 0), in portfolio points: the mean crash-window payoff, split into fast and slow crashes; the calm-year bleed (mean yearly return difference in years the S&P 500 was above -15%); the average premium spent a year and the average option coverage; the attribution of the mean yearly difference to crash-bin and other years (the two add up to it); and the change in daily beta to the S&P 500 (d_beta), which shows when a gain comes from added equity exposure. For the put presets: the P&L of an S&P 500 portfolio holding the hedge (whatever portfolio is loaded, so table t03b has the same figure on every core at the same weight) over a one-month -20% fall with every VIX pillar ending at 40, 55 or 70 (`catalog.shock_pnl`, from the median market state of the panel's last year), and for premium presets a warning when the calm-year bleed passes 2.6% of NAV a year. These two are computed at 3.33% for the presets whose grid holds it (the Universa model and the put spread), else at w_scores.
+At w_scores (w*, or the smallest grid weight when w* = 0), in portfolio points: the mean crash-window payoff, split into fast and slow crashes; the calm-year bleed (mean yearly return difference in years the S&P 500 was above -15%, 2020 among them); the average premium spent a year and the average option coverage; the attribution of the mean yearly difference to crash-bin and other years (the two add up to it); and the change in daily beta to the S&P 500 (d_beta), which shows when a gain comes from added equity exposure. For the put presets: the P&L of an S&P 500 portfolio holding the hedge (whatever portfolio is loaded, so table t03b has the same figure on every core at the same weight) over a one-month -20% fall with every VIX pillar ending at 40, 55 or 70 (`catalog.shock_pnl`, from the median market state of the panel's last year), and for premium presets that mean next to the median, with a warning when the calm-year bleed passes 2.6% of NAV a year. These two are computed at 3.33% for the presets whose grid holds it (the Universa model and the put spread), else at w_scores.
 
 ## 9. Case-study summary
 
@@ -665,7 +665,7 @@ The critics' tests mostly point the same way on this pricer: on the S&P 500 core
 - w* is chosen on the history it is scored on; the bootstraps, rolling windows, the post-2015 check and the roll-offset sweep are guardrails, not out-of-sample proof.
 - The presets come from descriptions published after the fact, and a portfolio of today's holdings carries survivorship (the case study's tech sample is chosen with hindsight).
 - The equal-tail sizing of the book is not implemented; the 30% drawdown cap and the verdict tiers are InsurePort choices.
-- Path dependence: roll timing alone moves option results by hundreds of basis points.
+- Path dependence: roll timing alone moves the far out-of-the-money results by up to 333 bp a year; the protective put, the collar, the put spread and the TAIL proxy move by 12 bp at most (case study, table t06c).
 - The block bootstrap measures drawdowns per period; the book bootstrap draws years independently.
 - The diagnostics use a daily constant-mix core; the bond proxy is constant-maturity; trend is long or flat only.
 
