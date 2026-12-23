@@ -140,10 +140,11 @@ with dice_tab:
         core_j, haven_j = P[:, 0], scenarios.implied_haven(P[:, 0], P[:, 1], w_s)
         st.caption(f"Mean full-calendar-year return of the core and of the haven (as the portfolio held it at "
                    f"w = {w_s:.2%}) per regime; the sample has {full} "
-                   f"({', '.join(f'{k}: {v} yr' for k, v in zip(reg['label'], n))}); fill empty regimes by hand.")
+                   f"({', '.join(f'{k}: {v} yr' for k, v in zip(reg['label'], n))}); fill empty regimes by hand. The "
+                   "dice see only these means, not how years differ within a regime, so their Kelly weight and verdict can "
+                   "be far from the Frontier tab's, which come from the actual days.")
         if (haven_j < -1.005).any():
-            st.caption(common.BELOW_ALL[args.funding] + " The dice apply it unchanged at every weight, so their Kelly weight and "
-                       "verdict can differ from the Frontier tab's, which come from the actual days.")
+            st.caption(common.BELOW_ALL[args.funding] + " The dice apply it unchanged at every weight.")
         ek = f"dice:estimated:{hash((args, common.fingerprint(core)))}"  # hand edits belong to this backtest only
     tbl = common.kept_editor(pd.DataFrame({"regime": reg["label"], "p": reg["freq"], "core": core_j, "haven": haven_j}),
                              "dice_table", ek, disabled=["regime"], hide_index=True, column_config={
