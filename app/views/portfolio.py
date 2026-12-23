@@ -72,10 +72,10 @@ if st.button("Build", type="primary", key="build"):
 if "portfolio" in st.session_state:
     p, core = st.session_state["portfolio"], st.session_state["core_r"]
     st.subheader("Loaded portfolio")
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Sample start", f"{core.index[0]:%Y-%m-%d}")
-    c2.metric("Sample end", f"{core.index[-1]:%Y-%m-%d}")
-    c3.metric("Value", f"${p.value:,.0f}")
+    c = common.cards()
+    c.metric("Sample start", f"{core.index[0]:%Y-%m-%d}")
+    c.metric("Sample end", f"{core.index[-1]:%Y-%m-%d}")
+    c.metric("Value", f"${p.value:,.0f}")
     weights = pd.Series(p.weights, name="weight").rename_axis("ticker").sort_values(ascending=False).to_frame()
     st.dataframe(weights.style.format("{:.1%}"))
     if st.session_state["proxied"]:

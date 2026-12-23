@@ -21,8 +21,8 @@ first, last = pd.Timestamp(core["start"]), pd.Timestamp(core["end"])
 st.title("Does crash insurance make a portfolio grow faster?")
 st.markdown(f"""
 **Not in this test.** From {first.year} to {last.year}, every haven built from index puts left an S&P 500 portfolio
-growing more slowly than holding the index alone. Gold and trend following added about a third of a point a year at
-their best weights, which are picked in hindsight. Gold then failed three of its five robustness checks, and trend
+growing more slowly than holding the index alone. Gold added about a third of a point a year and trend following about
+a quarter, at best weights picked in hindsight. Gold then failed three of its five robustness checks, and trend
 following lost a little in the median 25-year resample.
 
 The test is Mark Spitznagel's, from *Safe Haven* (2021): a hedge is worth holding only if the whole portfolio compounds
@@ -101,8 +101,8 @@ st.markdown(f"""
   out-of-the-money ones.
 - **The day the puts are rolled matters too.** Rolled 5, 10 or 15 business days later, the Universa-style hedge
   changes growth by {later} points a year instead of {rolls["d_cagr_off0_bp"] / 100:+.1f}.
-- **Cboe's own hedged indices need no model, and they slowed the portfolio too**: two that buy puts (PPUT, PPUT3M) and a
-  collar, which also sells calls (CLL).
+- **Cboe's put and collar indices need no model, and they slowed the portfolio too**: two that buy puts (PPUT, PPUT3M)
+  and one that also sells calls (CLL).
 - **Crashes are rare.** One more, or one fewer, would move these numbers.
 """)
 

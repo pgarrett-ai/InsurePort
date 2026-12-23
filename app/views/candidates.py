@@ -184,7 +184,7 @@ if ev:
     for k, c in specs.items():
         common.launch_note(c, ev[k]["row"]["sample_start"])
 
-    st.plotly_chart(charts.ce_plane(held, thin=True))
+    st.plotly_chart(charts.ce_plane(held))
     st.subheader("Payoff by S&P 500 year")
     st.caption("Each haven's calendar-year return as the portfolio held it at w = w* (the smallest grid weight when "
                "w* = 0): implied from the portfolio's years at 0 and w, so the sleeve is refilled at every rebalance "

@@ -11,7 +11,13 @@ from insureport import charts, replicate
 SOURCES = {"spx": "Yahoo ^GSPC close", "spx_open": "Yahoo ^GSPC open", "spxtr": "Yahoo ^SP500TR", "vix": "Cboe VIX",
            "vix9d": "Cboe VIX9D", "vix3m": "Yahoo ^VIX3M", "vix6m": "Cboe VIX6M", "vix1y": "Cboe VIX1Y",
            "skew": "Cboe SKEW", "rf": "FRED DTB3", "q": "derived: S&P 500 TR vs price, trailing year",
-           "pput": "Cboe PPUT", "cll": "Cboe CLL", "vxth": "Cboe VXTH"}
+           "mom12": "derived: the trend signal, 12-month S&P 500 TR over T-bills", "pput": "Cboe PPUT",
+           "cll": "Cboe CLL", "vxth": "Cboe VXTH"}
+VALIDATION = {"window_start": ("from", "{:%Y-%m-%d}"), "window_end": ("to", "{:%Y-%m-%d}"),  # column: (label, format)
+              "n_months": ("months", "{:.0f}"), "te": ("tracking error", "{:.2%}"),
+              "dcagr": ("CAGR vs the index", "{:+.2%}"), "corr": ("hedge P&L correlation", "{:.3f}"),
+              "dmaxdd": ("max drawdown vs the index", "{:+.1%}"), "te_roll": ("tracking error, roll days", "{:.2%}"),
+              "te_nonroll": ("tracking error, other days", "{:.2%}")}
 PASS_FAIL = {"PASS": charts.STATUS["cost-effective (robust)"], "FAIL": charts.STATUS["not cost-effective"]}
 DISCLOSURES = """
 - **Model-priced options are not traded prices.** Every option result rests on the VIX / SKEW surface; the PPUT
@@ -37,21 +43,27 @@ else:
     st.info("METHODOLOGY.md is not in this checkout yet: the full method write-up appears here once it is.")
 
 st.header("Pricer validation")
-s, mkt = common.settings(), common.market()
+try:
+    s, mkt = common.settings(), common.market()
+except RuntimeError:  # the sidebar has said why
+    st.info("The validation, the replication charts and the data coverage need the market data.")
+    st.header("Disclosures")
+    st.markdown(DISCLOSURES)
+    st.stop()
 try:
     with st.spinner("Replicating Cboe PPUT, PPUT3M and CLL with the model pricer..."):
         v = common.validation_cached(s["m"], s["nu"], 0.0)  # Cboe's fill convention, h = 0 (the sidebar's banner)
 except ValueError as e:  # e.g. an empty Cboe series after a failed first fetch
     st.warning(f"Validation not available: {e}")
 else:
-    shown = v[["window_start", "window_end", "n_months", "te", "dcagr", "corr", "dmaxdd", "te_roll", "te_nonroll"]]
-    st.dataframe(shown.assign(result=np.where(v["passed"], "PASS", "FAIL")).style
-                 .format({"window_start": "{:%Y-%m-%d}", "window_end": "{:%Y-%m-%d}", "te": "{:.2%}", "dcagr": "{:+.2%}",
-                          "corr": "{:.3f}", "dmaxdd": "{:+.1%}", "te_roll": "{:.2%}", "te_nonroll": "{:.2%}"},
-                         na_rep="n/a")
+    shown = v[list(VALIDATION)].rename(columns={k: name for k, (name, _) in VALIDATION.items()})
+    shown.insert(0, "result", np.where(v["passed"], "PASS", "FAIL"))
+    st.dataframe(shown.rename_axis("Cboe index").style
+                 .format(dict(VALIDATION.values()), na_rep="n/a")
                  .map(lambda r: f"background-color: {PASS_FAIL[r]}33", subset=["result"]))
-    st.caption("Out-of-sample windows; pass when tracking error, |dCAGR| and hedge-P&L correlation are all within "
-               + "; ".join(f"{k}: TE <= {t['te']:.1%}, |dCAGR| <= {t['dcagr']:.2%}, corr >= {t['corr']:.2f}"
+    st.caption("Out-of-sample windows; a replica passes when all three are within: "
+               + "; ".join(f"{k}: tracking error {t['te']:.1%}, CAGR gap {t['dcagr']:.2%}, correlation "
+                           f"{t['corr']:.2f} or more"
                            for k, t in replicate.TOLERANCE.items())
                + f". At m = {s['m']:g}, nu = {s['nu']:g}, h = 0, on Cboe's fill convention: the closing mid plus "
                f"{replicate.FILL_ADD:g} index points per option per roll through 2015, the mid after.")

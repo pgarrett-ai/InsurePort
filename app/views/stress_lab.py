@@ -18,6 +18,7 @@ from insureport import backtest, catalog, charts, metrics, scenarios
 from insureport.catalog import CANDIDATES
 
 OFFSETS = (0, *catalog.OFFSETS)  # roll-offset sweep, business days (0 = the base calendar)
+FRACTION = "Type a fraction: 0.2 for 20%."
 
 st.title("Stress lab")
 p, core = common.require_portfolio()
@@ -44,8 +45,8 @@ except (ValueError, KeyError) as e:
     st.error(f"{c.name} cannot run on this portfolio: {e}")
     st.stop()
 table, nav, w_star = row["_table"], row["_nav"], row["w_star"]
-w_s = row["w_scores"]  # w*, or the smallest grid weight when w* = 0
 held = catalog.ce_point(row)  # what a rejected haven costs, as on the Overview and Candidates
+w_s = held["w_eval"]  # every tab reads the haven at this one weight, as the case study does
 start, end = nav.index[0], nav.index[-1]
 st.caption(f"{row['verdict']}: w* = {w_star:.2%}, dCAGR {row['d_cagr_bp']:+.0f} bp/yr over {start:%Y-%m-%d} to "
            f"{end:%Y-%m-%d} ({row['years']:.1f} years), {args.funding} funding."
@@ -61,16 +62,16 @@ frontier_tab, boot_tab, dice_tab, robust_tab, sens_tab = st.tabs(["Frontier", "B
 
 with frontier_tab:
     st.plotly_chart(charts.frontier_chart(table, args.dd_cap, row["_cash"], w_star))
-    col = st.columns(4)
-    col[0].metric("w* (max CAGR)", f"{w_star:.2%}", f"{row['d_cagr_bp']:+.0f} bp/yr")
-    col[1].metric(f"w_cap ({args.dd_cap:.0%} drawdown cap)", "n/a" if np.isnan(row["w_cap"]) else f"{row['w_cap']:.2%}")
+    col = common.cards()
+    col.metric("w* (max CAGR)", f"{w_star:.2%}", **common.delta(row["d_cagr_bp"], "bp/yr"))
+    col.metric(f"w_cap ({args.dd_cap:.0%} drawdown cap)", "n/a" if np.isnan(row["w_cap"]) else f"{row['w_cap']:.2%}")
     dd = row["d_cagr_vs_dd_matched_cash_bp"]
-    col[2].metric("vs drawdown-matched T-bills", "n/a" if np.isnan(dd) else f"{dd:+.0f} bp/yr",
-                  help="CAGR minus the T-bill frontier's CAGR at the same max drawdown (AQR's test); n/a when that "
-                       "drawdown is outside the T-bill frontier's range.")
+    col.metric("vs drawdown-matched T-bills", "n/a" if np.isnan(dd) else f"{dd:+.0f} bp/yr",
+               help="CAGR minus the T-bill frontier's CAGR at the same max drawdown (AQR's test); n/a when that "
+                    "drawdown is outside the T-bill frontier's range.")
     gap = row["dd_gap_vs_cagr_matched_cash"]
-    col[3].metric("Max-DD vs CAGR-matched T-bills", "n/a" if np.isnan(gap) else f"{gap:+.1%}",
-                  help="Max drawdown minus that of the divested T-bill twin with the same CAGR (> 0: it falls less).")
+    col.metric("Max-DD vs CAGR-matched T-bills", "n/a" if np.isnan(gap) else f"{gap:+.1%}",
+               help="Max drawdown minus that of the divested T-bill twin with the same CAGR (> 0: it falls less).")
     st.caption(f"The twins are measured at w_cap (w* when no weight meets the cap). Beats deleverage: "
                f"{'yes' if row['beats_deleverage'] else 'no'}.")
 
@@ -111,6 +112,8 @@ with dice_tab:
                                            "estimated": "estimated: this candidate's backtest"}[m])
     p_crash = float(reg.at[0, "freq"])
     if mode == "book":
+        st.caption("The book's thought experiment: the S&P 500's average year in each regime since 1928 and a cartoon "
+                   "haven, not your portfolio or the candidate above. For those, pick *estimated*.")
         haven = st.selectbox("Cartoon haven", list(scenarios.BOOK_HAVENS), key="dice_haven",
                              **common.KEEP)
         payoff = None
@@ -132,9 +135,18 @@ with dice_tab:
                    f"({', '.join(f'{k}: {v} yr' for k, v in zip(reg['label'], n))}); fill empty regimes by hand.")
         ek = f"dice:estimated:{hash((args, common.fingerprint(core)))}"  # hand edits belong to this backtest only
     tbl = common.kept_editor(pd.DataFrame({"regime": reg["label"], "p": reg["freq"], "core": core_j, "haven": haven_j}),
-                             "dice_table", ek, disabled=["regime"], hide_index=True)
+                             "dice_table", ek, disabled=["regime"], hide_index=True, column_config={
+                                 "regime": "S&P 500 year",
+                                 "p": st.column_config.NumberColumn("probability", min_value=0.0, max_value=1.0,
+                                                                    format="percent", help=FRACTION),
+                                 "core": st.column_config.NumberColumn("core return", min_value=-1.0, format="percent",
+                                                                       help=FRACTION),
+                                 "haven": st.column_config.NumberColumn("haven return", min_value=-1.0,
+                                                                        format="percent", help=FRACTION)})
     pj, cj, hj = (tbl[k].to_numpy(float) for k in ("p", "core", "haven"))
-    if np.isnan(np.r_[cj, hj][np.r_[pj, pj] > 0]).any():
+    if not (np.isfinite(pj).all() and abs(pj.sum() - 1) < 0.005):
+        st.warning(f"The probabilities must add up to 100% (now {np.nansum(pj):.1%}): change them in the table.")
+    elif np.isnan(np.r_[cj, hj][np.r_[pj, pj] > 0]).any():
         st.warning("A regime with a probability has no return: fill it in the table.")
     else:
         w = np.linspace(0, 1, 201)
@@ -142,28 +154,33 @@ with dice_tab:
         k_w = scenarios.kelly_w(pj, cj, hj)
         st.plotly_chart(charts.dice_chart(w, scenarios.dice_growth(pj, P), scenarios.dice_arith(pj, P), k_w))
         pi = scenarios.breakeven_crash_freq(pj, cj, hj)
-        col = st.columns(3)
-        col[0].metric("Kelly w*", f"{k_w:.1%}")
-        col[1].metric("Cost-effective (G'(0) > 0)", "yes" if scenarios.cost_effective(pj, cj, hj) else "no")
-        col[2].metric("Breakeven crash frequency", "n/a" if np.isnan(pi) else f"{pi:.1%}", f"history {p_crash:.1%}",
-                      delta_color="off")
+        col = common.cards()
+        col.metric("Kelly w*", f"{k_w:.2%}")
+        col.metric("Cost-effective (G'(0) > 0)", "yes" if scenarios.cost_effective(pj, cj, hj) else "no")
+        col.metric("Breakeven crash frequency", "n/a" if np.isnan(pi) else f"{pi:.1%}", f"history {p_crash:.1%}",
+                   delta_color="off", delta_arrow="off", help="The share of crash years above which a small position "
+                   "raises growth. A larger one needs more: see the chart below.")
         sweep = scenarios.crash_frequency_sweep(pj, cj, hj, np.array(sorted({0.0, round(k_w / 2, 4), round(k_w, 4)})))
         st.plotly_chart(charts.crash_freq_chart(sweep))
-        st.caption("Each year resets to (1 - w) core + w haven; p sums to "
-                   f"{pj.sum():.3f}. Regime frequencies: S&P 500 total return 1928 on (Damodaran).")
+        st.caption("Each year resets to (1 - w) core + w haven. Regime frequencies: S&P 500 total return 1928 on "
+                   "(Damodaran).")
 
 with robust_tab:
     for years in (5, 10):
-        st.plotly_chart(charts.rolling_chart(backtest.rolling_excess(nav[[0.0, w_s]], years), w_s, years=years),
-                        key=f"rolling:{years}")
+        excess = backtest.rolling_excess(nav[[0.0, w_s]], years)
+        if excess[w_s].notna().any():
+            st.plotly_chart(charts.rolling_chart(excess, w_s, years=years), key=f"rolling:{years}")
+        else:
+            st.caption(f"No rolling {years}-year chart: the sample is shorter than {years} years.")
     st.markdown("**Decades** (each from the previous decade's last close)")
     dec = backtest.subperiods(nav, w_s)
     names = {"cagr_0": "unhedged CAGR", "cagr_w": f"CAGR at w = {w_s:.2%}", "d_cagr": "dCAGR (bp/yr)"}
     st.dataframe(dec.set_axis([f"{y}s" for y in dec.index]).rename(columns=names)
                  .style.format("{:.2%}").format(lambda x: f"{x * 1e4:+.0f}", subset=["dCAGR (bp/yr)"]))
     st.markdown("**Roll offset** (path dependence: the same strategy rolled k business days later)")
+    d_name = f"dCAGR at w = {w_s:.2%} (bp/yr)"
     if c.spec is None:
-        st.dataframe(pd.DataFrame({"dCAGR (bp/yr)": [np.nan]}, index=pd.Index(["n/a: no option rolls"], name="offset")))
+        st.dataframe(pd.DataFrame({d_name: [np.nan]}, index=pd.Index(["n/a: no option rolls"], name="offset")))
     else:
         offs = {}
         with st.spinner("Re-running the sleeve at each roll offset..."):
@@ -171,13 +188,13 @@ with robust_tab:
                 sl, cl = common.sleeve_cached(core, args.params, (*args.pricing[:3], k), args.chain_path, args.cover)
                 tab, _ = common.frontier_cached(core, sl, (0.0, w_s), cl, args.policy, args.funding)
                 offs[k] = (tab.at[w_s, "cagr"] - tab.at[0.0, "cagr"]) * 1e4
-        st.dataframe(pd.Series(offs, name="dCAGR (bp/yr)").rename_axis("offset (business days)").to_frame()
+        st.dataframe(pd.Series(offs, name=d_name).rename_axis("offset (business days)").to_frame()
                      .style.format("{:+.0f}"))
 
 with sens_tab:
     st.caption("One assumption at a time from the sidebar's pricing assumptions: m x {0.5, 0.75, 1.25, 1.5}, "
                "h in {0, 0.05, 0.1, 0.2}, nu in {0.8, 0.9, 1.1, 1.2}, roll offset in {"
-               + ", ".join(map(str, OFFSETS)) + "}; each re-runs the sleeve and its frontier (about a minute on a "
+               + ", ".join(map(str, OFFSETS)) + "}; each re-runs the sleeve and its frontier (under a minute on a "
                "1990 start). Bars: the lowest and the highest change over each parameter's settings, named in the "
                "label (lowest .. highest).")
     sens_key = (key, args, common.fingerprint(core))  # a sweep belongs to this candidate, its arguments and sample
@@ -189,7 +206,7 @@ with sens_tab:
                     + [("h", f"h {v:g}", (m, nu, v, off)) for v in (0.0, 0.05, 0.1, 0.2)]
                     + [("nu", f"nu {v:g}", (m, v, h, off)) for v in (0.8, 0.9, 1.1, 1.2)]
                     + [("offset", f"offset {v}", (m, nu, h, v)) for v in OFFSETS])
-        grid, out, dcol = tuple(table.index), [], f"dCAGR at w = {w_s:.2%} (bp/yr)"
+        grid, out, dcol = tuple(table.index), [], d_name
         bar = st.progress(0.0)
         # ponytail: serial, ~16 sleeve + frontier rebuilds (about a minute on a 1990 start); a process pool if it drags
         for i, (name, label, pt) in enumerate(variants):
@@ -202,9 +219,12 @@ with sens_tab:
         st.session_state.setdefault("sensitivity", {})[sens_key] = pd.DataFrame(out)
     res = st.session_state.get("sensitivity", {}).get(sens_key)
     if res is not None:
-        base_d = (table.at[w_s, "cagr"] - table.at[0.0, "cagr"]) * 1e4  # w_s: w*, or the smallest weight at w* = 0
+        base_d = (table.at[w_s, "cagr"] - table.at[0.0, "cagr"]) * 1e4
         for col, base, label, xfmt in ((res.columns[3], base_d, res.columns[3], None),
                                        ("w*", w_star, "w* (% of portfolio)", ".2%")):
+            if (res[col] == base).all():
+                st.caption(f"No chart for {label}: it is the same under every setting.")
+                continue
             st.plotly_chart(charts.tornado(backtest.tornado_rows(res, col, base), label, xfmt=xfmt),
                             key=f"tornado:{col}")
         st.dataframe(res, hide_index=True)

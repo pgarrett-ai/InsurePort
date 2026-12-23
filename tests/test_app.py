@@ -204,12 +204,17 @@ def test_chart_units_and_shapes():
     assert list(f["ce"][0].data[0].text) == ["tbills", "universa_model"]
     assert any(s.y1 == 0 for s in f["ce"][0].layout.shapes)  # the rejection region y <= 0
     assert sum(s.type == "rect" for s in f["payoff"][0].layout.shapes) == 4  # the four regime bins
-    # a static figure labels every point; on the page stacked points keep one label and every name on hover
+    # stacked points keep one label, and every name on hover
     rows = pd.DataFrame({"candidate": ["a", "b", "c"], "arith_cost_bp": [0.0, 0.0, -100.0], "verdict": "x",
                          "d_cagr_bp": [0.0, 0.0, -80.0]})
-    assert list(charts.ce_plane(rows).data[0].text) == ["a", "b", "c"]
-    pts = charts.ce_plane(rows, thin=True).data[0]
+    pts = charts.ce_plane(rows).data[0]
     assert list(pts.text) == ["a", "", "c"] and [c[0] for c in pts.customdata] == ["a", "b", "c"]
+    gain = charts.ce_plane(rows.assign(d_cagr_bp=[-3.0, 1.0, -80.0])).data[0]
+    assert list(gain.text) == ["", "b", "c"]  # a haven that raises CAGR keeps its name next to a bigger loss
+    two = charts.ce_plane(rows.assign(d_cagr_bp=[20.0, 23.0, -80.0])).data[0]
+    assert list(two.text) == ["a", "b", "c"] and list(two.textposition)[:2] == ["bottom center", "top center"]
+    assert common.delta(-0.3, "bp") == {"delta": "+0 bp", "delta_color": "off", "delta_arrow": "off"}
+    assert common.delta(-3.2, "bp") == {"delta": "-3 bp"}
     # the bars: best on top, the weight in the label, the value at the end
     puts, other = f["havens"][0].data
     assert list(f["havens"][0].layout.yaxis.categoryarray) == ["Puts, 3.33%", "T-bills, 5%"]
@@ -236,6 +241,8 @@ def test_chart_units_and_shapes():
     assert hatch.fillpattern.shape and "back-tested" in hatch.name
     assert len(charts.replication_chart(NAV, NAV, "2019-01-08", "PPUT").data) == 2  # launched 2015: no hatch
     fan = f["fan"][0].data[-1]
+    never = charts.fan_chart(_boot().assign(p_beat=0.0), 10)
+    assert "is under 1% at every w" in never.layout.title.text  # not "peaks at 0% at w = 0"
     assert "P(beat w = 0)" in fan.hovertemplate
     assert list(fan.customdata) == _boot().xs(10, level="horizon")["p_beat"].tolist()
     # the tornado's bars sit side by side (same-sign changes both show); xfmt sets the unit
@@ -267,6 +274,37 @@ def test_portfolio_page_builds_the_preset(patched):
     core = at.session_state["core_r"]
     assert core.index[0] == MKT.index[0] and core.index[-1] == MKT.index[-1]
     assert at.session_state["proxied"] == []
+
+
+def test_seven_day_core_lands_on_trading_days(patched, monkeypatch):
+    days = pd.date_range(MKT.index[0], MKT.index[-1])  # a crypto-like ticker: a price every calendar day
+    px = pd.DataFrame({"BTC-USD": 100 * 1.001 ** np.arange(len(days))}, days)
+    monkeypatch.setattr(common, "prices_cached", lambda tickers: px)
+    common.load_portfolio(pd.DataFrame({"ticker": ["BTC-USD"], "weight": [1.0]}))
+    core = st.session_state["core_r"]
+    assert core.index.equals(MKT.index)  # 252 rows a year, as volatility and the rolling windows assume
+    assert (1 + core).prod() == pytest.approx(px["BTC-USD"].iloc[-1] / px["BTC-USD"].iloc[0])  # no weekend is lost
+
+
+def test_incomplete_downloads_are_retried_not_kept(monkeypatch):
+    clock, down, calls = [1000.0], [True], []
+    monkeypatch.setattr(common.time, "time", lambda: clock[0])
+    monkeypatch.setattr(common.data, "prices", lambda tickers: calls.append(1) or (
+        pd.DataFrame() if down[0] else pd.DataFrame({t: [1.0] for t in tickers})))
+    st.cache_data.clear()
+    cleared: list[int] = []
+    monkeypatch.setattr(common.evaluate_cached, "clear", lambda: cleared.append(1))
+    assert common.prices_cached(("NEWT",)).empty
+    down[0] = False
+    assert common.prices_cached(("NEWT",)).empty and len(calls) == 1  # not on every rerun
+    clock[0] += common.RETRY_S + 1
+    assert not cleared
+    assert list(common.prices_cached(("NEWT",))) == ["NEWT"] and len(calls) == 2
+    assert cleared == [1]  # and so are the results computed without it
+    clock[0] += 3600
+    assert list(common.prices_cached(("NEWT",))) == ["NEWT"] and len(calls) == 2  # a complete one is kept
+    assert cleared == [1]
+    st.cache_data.clear()
 
 
 def test_portfolio_page_shares_preset_and_unknown_tickers(patched, monkeypatch, tmp_path):
@@ -363,7 +401,8 @@ def test_overview_sentences_match_the_published_tables():
     assert set(t.index) == set(CANDIDATES)
     assert (t.loc[list(catalog.PUT_BASED), "d_cagr_bp"] < 0).all()  # every haven built from index puts
     gains = t.loc[t["d_cagr_bp"] > 1]
-    assert set(gains.index) == {"gold", "trend"} and gains["d_cagr_bp"].between(25, 42).all()  # a third of a point
+    assert set(gains.index) == {"gold", "trend"}
+    assert 29 <= gains.at["gold", "d_cagr_bp"] <= 37 and 21 <= gains.at["trend", "d_cagr_bp"] <= 29  # a third, a quarter
     f = common.case_table("t03_frontiers").query("core == 'spx'").set_index("candidate")
     checks = f.at["gold", "robustness"].split(", ")
     assert f.at["gold", "verdict"] == "cost-effective (fragile)"
@@ -495,6 +534,15 @@ def test_samples_are_valid_holdings():
     assert parse_holdings((ROOT / "samples" / "voo_bnd_60_40.csv").read_text())["ticker"].tolist() == ["VOO", "BND"]
 
 
+def test_diagnostics_of_cash_shows_no_nan(patched):
+    at = _seeded("diagnostics")
+    p = Portfolio({"CASH": 1.0}, 1_000_000.0)
+    at.session_state["portfolio"] = p
+    at.session_state["core_r"] = portfolio.core_returns(p, pd.DataFrame(), MKT["rf"])[0]
+    at.run()
+    assert not at.exception and at.metric and not any("nan" in str(m.value) for m in at.metric)
+
+
 def test_diagnostics_page_shows_its_metric_cards(patched):
     at = _seeded("diagnostics").run()
     assert not at.exception
@@ -613,21 +661,24 @@ def test_stress_lab_tabs_render(patched):
     bt = boot.dataframe[0].value
     assert bt.index.tolist() == ["joint", "reshuffle", "no_crash"] and np.isfinite(bt["cagr_p50"]).all()
     assert _charts(dice) == 3  # the regime frequencies, the dice and the crash-frequency sweep
-    assert _charts(robust) == 2 and len(robust.dataframe) == 2  # rolling 5 / 10 years; decades, roll offsets
+    assert _charts(robust) == 0 and len(robust.dataframe) == 2  # decades, roll offsets; two years fill no window
+    assert [y in c.value for y, c in zip(("5 years", "10 years"), robust.caption)] == [True, True]
+    assert any("not your portfolio" in c.value for c in dice.caption)  # book mode says whose returns it uses
     # the page's run, from the cache: the preset at the default settings, coverage = the core's downside beta
     core = at.session_state["core_r"]
     beta = metrics.downside_beta(core.iloc[1:], MKT["spxtr"].pct_change())
     args = common.eval_args(CANDIDATES["universa_model"], common.DEFAULTS, common.coverage(beta))
     row = common.evaluate_cached(core, *args)
-    w_s, table = row["w_scores"], row["_table"]
+    w_s, table = catalog.w_eval(row), row["_table"]
+    assert w_s == catalog.W_UNIVERSA  # the headline's weight on every tab, not the smallest one tested
     base = (table.at[w_s, "cagr"] - table.at[0.0, "cagr"]) * 1e4  # dCAGR at w_s, bp/yr
-    assert [_spec(c)["data"][0]["name"] for c in robust.get("plotly_chart")] == [f"w = {w_s:.1%}"] * 2
     offs = robust.dataframe[1].value.iloc[:, 0]  # each offset rebuilds the sleeve: path dependence shows
     assert offs.index.tolist() == [0, 5, 10, 15] and offs.nunique() == 4 and offs[0] == pytest.approx(base)
     assert _charts(sens) == 0  # on demand
     at.button(key="run_sensitivity").click().run()
     assert not at.exception
-    assert _charts(at.tabs[4]) == 2  # tornados of dCAGR at w* and of w*
+    assert _charts(at.tabs[4]) == 1  # the tornado of dCAGR; w* is 0 throughout, so a line says so
+    assert any("No chart for w*" in c.value for c in at.tabs[4].caption)
     res = at.session_state["sensitivity"][("universa_model", args, common.fingerprint(core))]
     assert len(res) == 16  # m, h, nu and offset, four settings each
     assert res.set_index("setting").at["offset 0", f"dCAGR at w = {w_s:.2%} (bp/yr)"] == pytest.approx(base)
@@ -645,10 +696,34 @@ def test_stress_lab_tabs_render(patched):
     at.run()
     assert at.tabs[2].dataframe[0].proto.id == editor_id
     # a sweep belongs to its sample: kept across reruns, but another start date leaves the Sensitivity tab empty
-    assert _charts(at.tabs[4]) == 2
+    assert _charts(at.tabs[4]) == 1
     at.session_state["core_r"] = at.session_state["core_r"].loc["2019-01-01":]
     at.run()
     assert not at.exception and _charts(at.tabs[4]) == 0
+
+
+@pytest.mark.parametrize("p0", [np.nan, 0.9], ids=["cleared", "sums past 100%"])
+def test_dice_asks_for_valid_probabilities(patched, p0):
+    at = _seeded("stress_lab").run()
+    key, table, _ = at.session_state["dice_table"]
+    bad = table.copy()
+    bad.loc[0, "p"] = p0
+    at.session_state["dice_table"] = (key, bad, bad)
+    at.run()
+    assert not at.exception
+    assert any("must add up to 100%" in w.value for w in at.tabs[2].warning) and _charts(at.tabs[2]) == 1
+
+
+def test_short_samples_ask_for_wider_dates(patched):
+    for page in ("diagnostics", "candidates", "stress_lab"):
+        at = _seeded(page)
+        at.session_state["core_r"] = at.session_state["core_r"].iloc[:20]
+        at.run()
+        assert not at.exception and not at.metric
+        assert any("20 trading days" in w.value for w in at.warning), page
+    args = common.eval_args(CANDIDATES["tbills"], common.DEFAULTS, 1.0)  # a haven listed 100 days ago is turned down
+    with pytest.raises(ValueError, match="shares 100 trading days"):
+        common.evaluate_cached(_core(1.0)[1].iloc[-100:], *args)
 
 
 def test_stress_lab_rolling_windows_fill_on_a_long_sample(patched, monkeypatch):
@@ -665,6 +740,7 @@ def test_stress_lab_rolling_windows_fill_on_a_long_sample(patched, monkeypatch):
     assert not at.exception
     rolling = [_y(_spec(c)["data"][0]) for c in at.tabs[3].get("plotly_chart")]
     assert [len(y) for y in rolling] == [len(idx) - 252 * 5, len(idx) - 252 * 10]  # one point per full window
+    assert [_spec(c)["data"][0]["name"] for c in at.tabs[3].get("plotly_chart")] == ["w = 5.00%"] * 2
     assert all(np.isfinite(y).all() for y in rolling)
 
 
@@ -750,3 +826,6 @@ def test_entry_point_stops_with_an_error_when_the_market_panel_cannot_load(patch
     assert not at.exception
     assert any("Market data unavailable" in e.value and "'spx'" in e.value for e in at.error)
     assert not at.title  # no page ran
+    at.switch_page("views/methodology.py").run()  # the written method needs no data
+    assert not at.exception and at.error and at.title[0].value == "Methodology"
+    assert [h.value for h in at.header][-1] == "Disclosures"

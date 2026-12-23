@@ -24,7 +24,6 @@ page = st.navigation({
 live = page.title != "Overview"
 # once per run: a second call in the Overview would flash the page wide on every slider move
 st.set_page_config(page_title="InsurePort", page_icon=":material/umbrella:", layout="wide" if live else "centered")
-if live:
-    common.settings_sidebar()
+if live and common.settings_sidebar(optional=page.title == "Methodology"):
     common.preload()
 page.run()

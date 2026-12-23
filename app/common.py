@@ -12,13 +12,16 @@ travel as an EvalArgs (eval_args), stored with its Evaluate result. The pages ca
 import dataclasses
 import io
 import logging
+import time
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
 from streamlit.runtime.uploaded_file_manager import UploadedFile
 
 from insureport import catalog, chains, data, pricing, replicate, scenarios
@@ -35,6 +38,7 @@ CASE_TABLES = ROOT / "figures" / "case_study_tables.md"
 SAMPLE_NAMES = {"sp500.csv": "S&P 500 index (total return)", "voo_bnd_60_40.csv": "60/40: VOO and BND",
                 "tech_concentrated.csv": "Concentrated tech: AAPL, MSFT, NVDA, AMZN, GOOGL"}
 KEEP = {"persist_state": "session"}  # for every keyed widget: Streamlit otherwise drops its value on a page switch
+MIN_DAYS = 250  # a year: growth "a year" from less is an extrapolation, not a measurement
 MAX_UPLOAD = 1_000_000  # bytes: the holdings CSV is a trust boundary
 # build_sleeve's px: the catalog's ETF sources and the 60/40 reference's AGG
 HAVEN_ETFS = tuple(sorted({c.source for c in CANDIDATES.values() if c.kind == "etf" or c.key == "sixty_forty"}))
@@ -51,8 +55,47 @@ PROVENANCE = {
 }
 
 
-@st.cache_data(ttl="6h", show_spinner="Loading the market panel (Yahoo Finance, Cboe, FRED)...")
+RETRY_S = 30
+_incomplete: dict[tuple, float] = {}  # (loader, arguments): when its missing data was last asked for
+
+
+def _complete(load: Callable, whole: Callable[[Any], bool], *args: object) -> Any:
+    """load(*args), a st.cache_data loader, except that a result that is not `whole` (a source was down) is asked
+    for again after RETRY_S instead of being kept for the 6 h of a good one. Once it is whole, the cached results
+    computed from the partial data go too."""
+    out, key = load(*args), (load.__name__, args)
+    if not whole(out) and time.time() - _incomplete.setdefault(key, time.time()) > RETRY_S:
+        _incomplete[key] = time.time()
+        load.clear(*args)
+        out = load(*args)
+    if whole(out) and _incomplete.pop(key, None) is not None:
+        for f in (sleeve_cached, frontier_cached, evaluate_cached, validation_cached, replica_cached):
+            f.clear()
+    return out
+
+
 def market() -> pd.DataFrame:
+    """The market panel (_market), complete or retried."""
+    return _complete(_market, lambda m: not any(w.endswith(": no data") for w in m.attrs["warnings"]))
+
+
+def prices_cached(tickers: tuple[str, ...]) -> pd.DataFrame:
+    """data.prices for these tickers (adjusted closes, one column per ticker with data), complete or retried."""
+    return _complete(_prices, lambda px: set(tickers) <= set(px.columns), tickers)
+
+
+def pput3m() -> pd.Series:
+    """Cboe PPUT3M levels (not in the market panel), or retried."""
+    return _complete(_pput3m, len)
+
+
+def haven_px() -> pd.DataFrame:
+    """catalog.build_sleeve's px (_haven_px), complete or retried."""
+    return _complete(_haven_px, lambda px: {*HAVEN_ETFS, "DGS10", "pput3m"} <= set(px.columns))
+
+
+@st.cache_data(ttl="6h", show_spinner="Loading the market panel (Yahoo Finance, Cboe, FRED)...")
+def _market() -> pd.DataFrame:
     """The 1990-> market panel (data.load_market) with the VIX term structure back-filled
     (pricing.fill_term_structure). attrs: warnings, first_dates (each series' first date in this 1990-> panel,
     before any back-fill)."""
@@ -63,19 +106,17 @@ def market() -> pd.DataFrame:
 
 
 @st.cache_data(ttl="6h", show_spinner="Fetching prices...")
-def prices_cached(tickers: tuple[str, ...]) -> pd.DataFrame:
-    """data.prices for these tickers (adjusted closes, one column per ticker with data)."""
+def _prices(tickers: tuple[str, ...]) -> pd.DataFrame:
     return data.prices(list(tickers))
 
 
 @st.cache_data(ttl="6h", show_spinner=False)
-def pput3m() -> pd.Series:
-    """Cboe PPUT3M levels (not in the market panel)."""
+def _pput3m() -> pd.Series:
     return data.cboe("PPUT3M")
 
 
 @st.cache_data(ttl="6h", show_spinner="Fetching safe-haven ETFs and FRED DGS10...")
-def haven_px() -> pd.DataFrame:
+def _haven_px() -> pd.DataFrame:
     """catalog.build_sleeve's px: HAVEN_ETFS closes, FRED DGS10 (percent) and pput3m; all-NaN columns dropped, so
     a failed fetch reads as a missing source (build_sleeve's ValueError) rather than a NaN sleeve."""
     px = pd.concat([prices_cached(HAVEN_ETFS), data.fred("DGS10").rename("DGS10"), pput3m().rename("pput3m")], axis=1)
@@ -156,9 +197,13 @@ def evaluate_cached(
     """catalog.evaluate of the candidate on its sleeve_cached sleeve (row keys as evaluate's, _table, _nav and
     _cash included); the arguments after core_r are an EvalArgs'."""
     sleeve, cal = sleeve_cached(core_r, params_tuple, pricing_args, chain_path, beta_down)
-    return catalog.evaluate(candidate_from_tuple(params_tuple), core_r, sleeve, cal, market(), dd_cap=dd_cap,
-                            policy=Policy(*policy_args), funding=funding, px=haven_px(), beta_down=beta_down,
-                            pricing_kw=_pricing_kw(pricing_args), chain=chain_cached(chain_path))
+    row = catalog.evaluate(candidate_from_tuple(params_tuple), core_r, sleeve, cal, market(), dd_cap=dd_cap,
+                           policy=Policy(*policy_args), funding=funding, px=haven_px(), beta_down=beta_down,
+                           pricing_kw=_pricing_kw(pricing_args), chain=chain_cached(chain_path))
+    if len(row["_nav"]) < MIN_DAYS:
+        raise ValueError(f"it shares {len(row['_nav'])} trading days with the portfolio; a year is the least that says "
+                         "anything about yearly growth")
+    return row
 
 
 @st.cache_data(show_spinner=False, max_entries=32)
@@ -184,17 +229,19 @@ def replica_cached(which: str, m: float, nu: float) -> pd.Series:
     return replicate.replicate(market().assign(pput3m=pput3m().reindex(market().index)), which, m=m, nu=nu)
 
 
-def settings_sidebar() -> dict:
+def settings_sidebar(optional: bool = False) -> dict | None:
     """The sidebar settings, stored in st.session_state["settings"] and returned: start / end dates,
     drawdown cap, rebalance ("preset" keeps each candidate's own calendar), band, transaction cost,
     leverage toggle (off forces carve-out funding), funding, and the pricing assumptions m, nu, h and
     roll offset; then the validation banner for model-priced options. A market panel that cannot load (no network
-    and no cache) stops the run with an error rather than a traceback; st.cache_data caches no exception, so the
-    next run retries."""
+    and no cache) stops the run with an error rather than a traceback (or returns None when the page can do without,
+    `optional`); st.cache_data caches no exception, so the next run retries."""
     try:
         mkt = market()
     except RuntimeError as e:
         st.error(f"Market data unavailable ({e}): check the network, or point INSUREPORT_DATA_DIR at a filled cache.")
+        if optional:
+            return None
         st.stop()
     first, last = mkt.index[0].date(), mkt.index[-1].date()
     sb = st.sidebar
@@ -217,16 +264,25 @@ def settings_sidebar() -> dict:
                        disabled=not leverage, horizontal=True,
                        help="carve_out: (1 - w) core + w sleeve; relever: the core levered to 1 / (1 - w).")
     with sb.expander("Pricing assumptions"):
-        m = st.number_input("SKEW multiplier m", 0.0, 3.0, float(DEFAULTS["m"]), 0.05, key="set_m", **KEEP)
-        nu = st.number_input("Vol multiplier nu", 0.5, 2.0, float(DEFAULTS["nu"]), 0.05, key="set_nu", **KEEP)
-        h = st.number_input("Half-spread h (x mid)", 0.0, 0.5, float(DEFAULTS["h"]), 0.01, key="set_h", **KEEP)
+        m = st.number_input("SKEW multiplier m", 0.0, 3.0, float(DEFAULTS["m"]), 0.05, key="set_m", **KEEP,
+                            help="Scales how much more a put costs the further it is out of the money. 0 = no wing "
+                                 "premium, 1 = as the Cboe SKEW index implies.")
+        nu = st.number_input("Vol multiplier nu", 0.5, 2.0, float(DEFAULTS["nu"]), 0.05, key="set_nu", **KEEP,
+                             help="Scales every implied volatility. Below 1, all options are cheaper than the VIX "
+                                  "implies.")
+        h = st.number_input("Half-spread h (x mid)", 0.0, 0.5, float(DEFAULTS["h"]), 0.01, key="set_h", **KEEP,
+                            help="Paid on every option trade: 0.04 buys 4% above the mid price and sells 4% below.")
         offset = st.number_input("Roll offset (business days)", 0, 20, int(DEFAULTS["offset"]), 1,
-                                 key="set_offset", **KEEP)
+                                 key="set_offset", **KEEP,
+                                 help="Trades every option roll this many business days later: a test of timing luck.")
     with st.spinner("Validating the option pricer against Cboe PPUT / PPUT3M / CLL..."):
         try:  # the replicas fill on Cboe's convention (mid + FILL_ADD through 2015), h = 0: h is the strategies' spread
             v = validation_cached(float(m), float(nu), 0.0)
             sb.markdown(f"model-priced options: validation **{'PASS' if v['passed'].all() else 'FAIL'}**")
-            sb.caption(", ".join(f"{k} {'pass' if ok else 'fail'}" for k, ok in v["passed"].items()))
+            sb.caption(", ".join(f"{k} {'pass' if ok else 'fail'}" for k, ok in v["passed"].items())
+                       + ". Replicas of Cboe's put and collar indices, tested out of sample: correlation "
+                       f"{v['corr'].min():.2f} or better, growth {v['dcagr'].min() * 100:+.1f} to "
+                       f"{v['dcagr'].max() * 100:+.1f} points a year against the real index. See Methodology.")
         except ValueError as e:
             sb.markdown(f"model-priced options: validation **n/a** ({e})")
     s = {"start": start, "end": end, "dd_cap": dd_cap, "rebalance": rebalance, "band": band or None, "tc": tc,
@@ -256,7 +312,9 @@ def load_portfolio(h: pd.DataFrame, cash: float = 0.0, value: float = 1_000_000.
     px = prices_cached(tickers) if tickers else pd.DataFrame()
     unknown = [t for t in tickers if t not in px.columns]
     if unknown:
-        raise ValueError(f"unknown tickers (no price data): {', '.join(unknown)}. Fix or remove them and build again")
+        raise ValueError(f"no price data for {', '.join(unknown)}: check the ticker, or build again in a minute if the "
+                         "download failed")
+    px = px.loc[px.index.isin(mkt.index)]  # S&P 500 trading days: a crypto weekend compounds into Monday
     p = to_portfolio(h, px.ffill().iloc[-1] if len(px) else None, cash)
     p = p if p.value is not None else dataclasses.replace(p, value=value)
     core, proxied = core_returns(p, px, mkt["rf"], spxtr=mkt["spxtr"], proxy_fill=proxy)
@@ -289,16 +347,27 @@ def kept_editor(df: pd.DataFrame, slot: str, key: str, **kw: object) -> pd.DataF
     return edited
 
 
+def cards(gap: str = "medium") -> DeltaGenerator:
+    """A row for st.metric cards that wraps on a narrow page; st.columns would cut the numbers off."""
+    return st.container(horizontal=True, gap=gap)
+
+
+def delta(bp: float, unit: str) -> dict:
+    """st.metric's delta arguments for a change in basis points; no arrow and no colour when it rounds to zero."""
+    bp = round(float(bp), 0) + 0.0  # + 0.0: no "-0"
+    return {"delta": f"{bp:+.0f} {unit}"} | ({"delta_color": "off", "delta_arrow": "off"} if bp == 0 else {})
+
+
 def require_portfolio() -> tuple[Portfolio, pd.Series]:
     """The loaded Portfolio and its core returns inside the sidebar's dates, named in a caption; st.stop() with a
-    pointer to the Portfolio page when none is loaded (or the dates leave fewer than two days)."""
+    pointer to the Portfolio page when none is loaded (or the dates leave under MIN_DAYS)."""
     if "portfolio" not in st.session_state:
         st.warning("No portfolio loaded yet: build one on the **Portfolio** page first.")
         st.stop()
     core = window(st.session_state["core_r"])
-    if len(core) < 2:
-        st.warning("The sidebar's dates leave fewer than two days of the portfolio's history (see the **Portfolio** "
-                   "page for its sample).")
+    if len(core) < MIN_DAYS:
+        st.warning(f"The sidebar's dates leave {len(core)} trading days of the portfolio's history; the analysis needs "
+                   f"{MIN_DAYS} (a year). Widen the dates, or see the **Portfolio** page for its sample.")
         st.stop()
     p = st.session_state["portfolio"]
     top = sorted(p.weights.items(), key=lambda kv: -kv[1])
