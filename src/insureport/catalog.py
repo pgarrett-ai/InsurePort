@@ -287,12 +287,12 @@ def rebalance_calendar(
 
 
 def _series(src: str, mkt: pd.DataFrame, px: pd.DataFrame | None) -> pd.Series:
-    """Column `src` of the market panel, else of px; ValueError naming it when neither has it."""
-    if src in mkt:
-        return mkt[src]
-    if px is not None and src in px:
-        return px[src]
-    raise ValueError(f"no data for source {src!r}: pass it as a column of px")
+    """Column `src` of the market panel, else of px; ValueError naming it when neither has a value of it."""
+    for frame in (mkt, px):
+        if frame is not None and src in frame and frame[src].notna().any():
+            return frame[src]
+    raise ValueError(f"no {src.upper()} data: its download failed, so try again in a minute (in code: pass it as a "
+                     "column of px)")
 
 
 def _anchors(c: Candidate, index: pd.DatetimeIndex) -> pd.DatetimeIndex | None:
@@ -306,8 +306,6 @@ def _bonds(source: str, mkt: pd.DataFrame, px: pd.DataFrame | None, start: pd.Ti
     before the ETF's first price, read only when start is before it (FRED dates the ETF lacks later are left
     out: the next ETF return already holds their move). ValueError when the ETF has no price."""
     etf = _series(source, mkt, px).dropna()
-    if etf.empty:  # an all-NaN column (a failed fetch framed with the others)
-        raise ValueError(f"no data for source {source!r}")
     r = etf.pct_change()
     if start >= etf.index[0]:
         return r.fillna(0.0).loc[start:]  # the first return is a placeholder the engine never applies
@@ -439,13 +437,18 @@ def _sleeve_share(nav_w: pd.Series, sleeve_r: pd.Series, rebalance: pd.DatetimeI
     return w * nav_w.where(due).ffill() * g.groupby(due.cumsum()).cumprod() / nav_w
 
 
-def calm_year_bleed(nav_w: pd.Series, nav_0: pd.Series, spx_annual: pd.Series) -> float:
-    """Mean of the calendar-year return difference ret_w - ret_0 over the full calendar years
+def calm_years(nav_w: pd.Series, nav_0: pd.Series, spx_annual: pd.Series) -> pd.Series:
+    """The calendar-year return differences ret_w - ret_0 over the full calendar years
     (metrics.full_year_returns) whose S&P 500 return (spx_annual, by year) is above -15% (outside the
-    crash bin): negative = the hedge's cost when no crash comes, in portfolio points. NaN without one."""
+    crash bin; 2020, up on the year, is one of them)."""
     a = metrics.full_year_returns(pd.concat([nav_w, nav_0], axis=1, keys=["w", "u"]).dropna())
     calm = spx_annual.reindex(a.index) > scenarios.REGIME_EDGES[1]
-    return float((a["w"] - a["u"])[calm.to_numpy()].mean())
+    return (a["w"] - a["u"])[calm.to_numpy()]
+
+
+def calm_year_bleed(nav_w: pd.Series, nav_0: pd.Series, spx_annual: pd.Series) -> float:
+    """Mean of calm_years: negative = the hedge's cost when no crash comes, in portfolio points. NaN without one."""
+    return float(calm_years(nav_w, nav_0, spx_annual).mean())
 
 
 def critic_view(sleeve_r: pd.Series, spxtr_r: pd.Series, rf: pd.Series) -> dict:
@@ -773,10 +776,11 @@ def evaluate(
         notes.append(f"-20% month at w = {w_p:g} on an S&P 500 core: P&L " + " / ".join(f"{p:+.1%}" for p in shock.values())
                      + " with VIX " + " / ".join(f"{v:g}" for v in shock) + " after it")
     if c.kind == "option" and c.spec.mode == "premium":
-        bleed_p = calm_year_bleed(nav[w_p], nav[0.0], spx_annual)
-        if np.isfinite(bleed_p):  # NaN without a full calm calendar year
-            notes.append(f"calm-year bleed {-bleed_p:.1%}/yr of NAV at w = {w_p:g}"
-                         + (f", above the {BLEED_WARN:.1%} warning" if -bleed_p > BLEED_WARN else ""))
+        calm = calm_years(nav[w_p], nav[0.0], spx_annual)
+        if len(calm):  # one year such as 2020 can turn the mean, so the median goes with it
+            notes.append(f"years with the S&P 500 above -15%: mean change {calm.mean():+.1%}, median {calm.median():+.1%} "
+                         f"of NAV at w = {w_p:g}" + (f", a bleed above the {BLEED_WARN:.1%} warning"
+                                                     if -calm.mean() > BLEED_WARN else ""))
     critic = critic_view(sleeve_r, spx_r, mkt["rf"])
     launch = LAUNCH.get(c.source) if c.kind == "index" else None
     if launch and start < pd.Timestamp(launch):

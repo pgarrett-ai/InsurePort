@@ -805,6 +805,21 @@ def test_events_rebalancing_is_for_havens_with_options(patched):
     assert "events" in at.selectbox(key="universa_model:rebalance").options
 
 
+def test_a_missing_series_is_named_and_its_results_expire(patched, monkeypatch):
+    partial = MKT.copy()
+    partial.attrs = {**MKT.attrs, "warnings": ["vix3m: no data", "spx: a note"]}
+    monkeypatch.setattr(common, "market", lambda: partial)
+    at = _app("candidates")
+    assert any(w.value.startswith("Not downloaded: VIX3M. ") for w in at.sidebar.warning)
+    at = _seeded("candidates").run()
+    at.multiselect(key="picks").set_value(["tbills"]).run()
+    at.button(key="evaluate").click().run()
+    assert at.session_state["evaluated"] and not at.info
+    monkeypatch.setattr(common, "market", lambda: MKT)  # it arrives: the old results ask for a new run
+    at.run()
+    assert not at.exception and any("the market data changed" in i.value for i in at.info)
+
+
 def test_a_fragile_pass_is_named_under_the_headline(patched, monkeypatch):
     real = catalog.evaluate
     monkeypatch.setattr(catalog, "evaluate", lambda c, *a, **k: real(c, *a, **k) | {

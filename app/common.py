@@ -84,6 +84,11 @@ def market() -> pd.DataFrame:
     return _complete(_market, lambda m: not any(w.endswith(": no data") for w in m.attrs["warnings"]))
 
 
+def missing() -> list[str]:
+    """The market panel's series that did not download (it holds them empty, and the option prices do without)."""
+    return [w.removesuffix(": no data") for w in market().attrs.get("warnings", []) if w.endswith(": no data")]
+
+
 def prices_cached(tickers: tuple[str, ...]) -> pd.DataFrame:
     """data.prices for these tickers (adjusted closes, one column per ticker with data), complete or retried."""
     return _complete(_prices, lambda px: set(tickers) <= set(px.columns), tickers)
@@ -250,6 +255,9 @@ def settings_sidebar(optional: bool = False) -> dict | None:
         st.stop()
     first, last = mkt.index[0].date(), mkt.index[-1].date()
     sb = st.sidebar
+    if gone := missing():
+        sb.warning(f"Not downloaded: {', '.join(gone).upper()}. Results that use them, option prices included, can be off "
+                   "until they arrive. The app asks for them again when you click something after 30 seconds.")
     sb.header("Settings")
     start = sb.date_input("Start", value=max(DEFAULTS["start"], first), min_value=first, max_value=last,
                           key="set_start", **KEEP)
@@ -452,8 +460,9 @@ def price_note(core: pd.Series, runs: list[EvalArgs]) -> None:
 
 
 def fingerprint(core: pd.Series) -> tuple:
-    """The core's first and last date and a content hash: what a stored result was computed on."""
-    return core.index[0], core.index[-1], int(pd.util.hash_pandas_object(core).sum())
+    """The core's first and last date and a content hash, and the market series that were missing: what a stored
+    result was computed on."""
+    return core.index[0], core.index[-1], int(pd.util.hash_pandas_object(core).sum()), *missing()
 
 
 def evaluated(core: pd.Series) -> dict:
@@ -462,7 +471,7 @@ def evaluated(core: pd.Series) -> dict:
     dates or another setting since)."""
     ev = st.session_state.get("evaluated")
     if ev and st.session_state.get("evaluated_on") != (fingerprint(core), dict(settings())):
-        st.info("The portfolio, its dates or a sidebar setting changed since the last Evaluate: run **Evaluate** on "
+        st.info("The portfolio, its dates, a sidebar setting or the market data changed since the last Evaluate: run **Evaluate** on "
                 "the Candidates page again for its results.")
         return {}
     return ev or {}

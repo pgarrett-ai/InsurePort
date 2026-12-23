@@ -543,7 +543,7 @@ def test_evaluate_option_sleeve_scores_on_the_fixture():
     share = catalog._sleeve_share(row["_nav"][w], r, cal, w)
     assert row["avg_coverage"] == pytest.approx((s.attrs["coverage"] * share).mean(), rel=1e-12)
     assert np.isfinite(row["shock20_pnl"]) and "-20% month at w = 0.0333" in row["notes"]
-    assert "calm-year bleed" in row["notes"] and "at w = 0.0333" in row["notes"]
+    assert "S&P 500 above -15%: mean change" in row["notes"] and "at w = 0.0333" in row["notes"]
     assert np.isfinite([row[k] for k in ("critic_sleeve_cagr", "critic_beta", "d_beta", "calm_year_bleed")]).all()
 
 
@@ -565,7 +565,7 @@ def test_evaluate_scores_the_put_preset_at_its_own_weight(monkeypatch):
         sleeve = pd.Series(kept ** (1 / 261) - 1, core.index)
         row = catalog.evaluate(opt, core, sleeve, cal, mkt, bootstrap_paths=200)
         assert row["w_star"] == 0 and row["w_scores"] == 0.01 and "-20% month at w = 0.0333" in row["notes"]
-        assert ("above the 2.6% warning" in row["notes"]) is warned and "/yr of NAV at w = 0.0333" in row["notes"]
+        assert ("above the 2.6% warning" in row["notes"]) is warned and "of NAV at w = 0.0333" in row["notes"]
     catalog.evaluate(opt, core, sleeve, cal, mkt, bootstrap_paths=200, funding="relever")
     assert seen == [(0.0333, None), (0.0333, None), (0.0333, 1.0)]
 
@@ -634,6 +634,14 @@ def test_calm_year_bleed_hand_values():
     spx = pd.Series({2010: 0.15, 2011: -0.20, 2012: -0.15, 2013: 0.32, 2014: 0.14})  # -15% is a crash year
     # calm years 2010, 2013, 2014 each cost 2 points; the 2011 (+15) and 2012 (+5) gains are crash years
     assert catalog.calm_year_bleed(nav_w, nav_0, spx) == pytest.approx(-0.02, abs=1e-12)
+    assert catalog.calm_years(nav_w, nav_0, spx).index.tolist() == [2010, 2013, 2014]
+
+
+def test_a_source_that_did_not_download_is_named():
+    gone = MKT.assign(pput=np.nan)  # load_market keeps a failed series as an empty column
+    for key, mkt, name in (("pput_idx", gone, "PPUT"), ("gold", MKT, "GLD")):
+        with pytest.raises(ValueError, match=f"no {name} data: its download failed"):
+            catalog.build_sleeve(CANDIDATES[key], mkt, None, CORE, 1.0)
 
 
 def test_critic_view_beta_of_twice_the_market():

@@ -42,7 +42,7 @@ try:
         row = common.evaluate_cached(core, *args)
         _, cal = common.sleeve_cached(core, args.params, args.pricing, args.chain_path, args.cover)
 except (ValueError, KeyError) as e:
-    st.error(f"{c.name} cannot run on this portfolio: {e}")
+    st.error(f"{c.name} cannot be evaluated: {e}")
     st.stop()
 table, nav, w_star = row["_table"], row["_nav"], row["w_star"]
 held = catalog.ce_point(row)  # what a rejected haven costs, as on the Overview and Candidates

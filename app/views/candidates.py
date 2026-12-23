@@ -28,7 +28,7 @@ LABELS = {"w_star": "best weight w*", "cagr_unhedged": "CAGR without it", "cagr_
           "d_cagr_p50_bp": "median 25-year dCAGR (bp/yr)",
           "rolling10_win_rate": "10-year windows won", "w_cap": "best weight within the drawdown cap",
           "d_cagr_vs_dd_matched_cash_bp": "vs T-bills at equal drawdown (bp/yr)",
-          "beats_deleverage": "beats holding less equity", "calm_year_bleed": "change in calm-year return",
+          "beats_deleverage": "beats holding less equity", "calm_year_bleed": "mean change, S&P 500 above -15%",
           "crash_payoff_mean": "change in crash return", "robustness": "robustness checks",
           "critic_sleeve_cagr": "sleeve CAGR", "critic_sleeve_sharpe": "sleeve Sharpe",
           "critic_alpha": "sleeve alpha (daily mean x 252)",
@@ -169,7 +169,8 @@ if ev:
                "tested, to show what holding it would have cost.")
     st.subheader("Ranking")
     st.caption("From the last Evaluate. w* is each candidate's CAGR-maximizing weight; bp = basis points a year. At "
-               "w* = 0 the crash, calm-year and premium columns are read at the smallest weight tested. The comparisons "
+               "w* = 0 the crash, mean change and premium columns are read at the smallest weight tested. 2020 is a year "
+               "with the S&P 500 above -15%: it alone can turn that mean (the notes give the median). The comparisons "
                "with T-bills and with holding less equity are read at the best weight within the drawdown cap or, "
                "where that is n/a or 0, at the weight in the chart above.")
     st.markdown("**Portfolio view** (Spitznagel): does the whole portfolio compound faster with the haven?")
