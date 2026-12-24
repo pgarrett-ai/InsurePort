@@ -1,23 +1,22 @@
 """Stress lab page: one candidate under every test. Frontier (w*, the drawdown cap and the T-bill
 comparisons), Bootstrap (block-bootstrap fans, the annual bootstrap), Crash odds (regime engine, Kelly,
-breakeven crash frequency), Robustness (rolling windows, decades, roll offsets) and Sensitivity (pricing
-assumptions, on demand).
+breakeven crash frequency), Robustness (rolling windows, decades, roll offsets, selling rules) and Sensitivity
+(pricing assumptions, on demand).
 
 The bootstraps and the estimated dice read the haven off the engine's portfolio NAVs at 0 and w
 (scenarios.implied_haven), not off the sleeve compounded alone: the portfolio refills the sleeve at every
 rebalance (a -100% year does not empty the next), and the funding setting carries through."""
 
-from dataclasses import replace
+from dataclasses import astuple, replace
 
 import numpy as np
 import pandas as pd
 import streamlit as st
 
 import common
-from insureport import backtest, catalog, charts, metrics, scenarios
+from insureport import backtest, catalog, charts, metrics, scenarios, sleeves
 from insureport.catalog import CANDIDATES
 
-OFFSETS = (0, *catalog.OFFSETS)  # roll-offset sweep, business days (0 = the base calendar)
 FRACTION = "Type a fraction: 0.2 for 20%."
 EXAMPLES = {"insurance": "crash insurance", "alpha": "steady alpha", "store_of_value": "store of value, inflation + 2%",
             "store_of_value_book": "store of value, 7% a year"}  # scenarios.BOOK_HAVENS: the page's names
@@ -46,6 +45,7 @@ try:
 except (ValueError, KeyError) as e:
     st.error(f"{c.name} cannot be evaluated: {e}")
     st.stop()
+offsets = (0, *catalog.roll_offsets(c.spec)) if c.spec else ()  # roll days, business days later (0 = the base calendar)
 table, nav, w_star = row["_table"], row["_nav"], row["w_star"]
 held = common.held(row)  # what a rejected haven costs, as on the Overview and Candidates
 w_s = held["w_eval"]  # every tab reads the haven at this one weight, as the case study does
@@ -239,35 +239,63 @@ with robust_tab:
     st.markdown("#### By roll day", help="The same strategy with every option roll moved this many business days later. "
                 "A wide spread means the result owes a lot to timing luck.")
     d_name = f"change in CAGR at {w_s:.2%} (bp a year)"
-    if c.spec is None:
-        st.caption("No roll day to move: a ready-made price series")
+    if len(offsets) < 2:
+        st.caption("No roll day to move: " + ("it buys almost every day" if c.spec else "a ready-made price series"))
     else:
         offs = {}
         with st.spinner("Running the haven on each roll day..."):
-            for k in OFFSETS:
+            for k in offsets:
                 sl, cl = common.sleeve_cached(core, args.params, (*args.pricing[:3], k), args.chain_path, args.cover)
                 tab, _ = common.frontier_cached(core, sl, (0.0, w_s), cl, args.policy, args.funding)
                 offs[k] = (tab.at[w_s, "cagr"] - tab.at[0.0, "cagr"]) * 1e4
         st.dataframe(pd.Series(offs, name=d_name).rename_axis("rolled later by (business days)").to_frame()
                      .style.format("{:+.0f}"))
+    if c.spec and sleeves.sliceable(c.spec):
+        st.markdown("#### By selling rule", help=(
+            "The same puts under other rules for a crash. Never early: each is kept to its scheduled sale. In fifths: a fifth "
+            "is sold at each of five levels, as the S&P 500 falls from that share of the way to the strike down to the strike, "
+            "and the money buys the portfolio. In crashes: the average change from each crash's peak to its low, so the "
+            "rebound, where a put still held gives its gain back, is left out. Calm years: the median change in the "
+            f"portfolio's return in years with the S&P 500 above -15%. All at {w_s:.2%}. The best rule of this table is "
+            "picked in hindsight."))
+        rules = {catalog.sell_rule(x): replace(c.spec, sell_from=x, monetize_mult=None)
+                 for x in sorted({*catalog.SELL_FROM, c.spec.sell_from}, key=lambda x: x or 0)}
+        if c.spec.monetize_mult:
+            rules[f"take profit at {c.spec.monetize_mult:g}x cost"] = c.spec
+        sold, annual = {}, scenarios.load_sp500_annual()
+        with st.spinner("Running the haven under each selling rule..."):
+            for rule, spec in rules.items():
+                sl, cl = common.sleeve_cached(core, astuple(replace(c, spec=spec)), args.pricing, args.chain_path, args.cover)
+                tab, n = common.frontier_cached(core, sl, (0.0, w_s), cl, args.policy, args.funding)
+                change = tab.loc[w_s] - tab.loc[0.0]
+                sold[rule + " (as set)" * (spec == c.spec)] = {
+                    "growth (bp)": change["cagr"] * 1e4, "in crashes": change.filter(like="crash:").mean(),
+                    "calm years": catalog.calm_years(n[w_s], n[0.0], annual).median()}
+        st.dataframe(pd.DataFrame(sold).T.rename_axis("puts sold").style.format("{:+.2%}", na_rep="n/a")
+                     .format("{:+.0f}", subset=["growth (bp)"]))
 
 with sens_tab:
+    timing = "; purchases {}, {} or {} business days later".format(*offsets[1:]) if len(offsets) > 1 else ""
+    if c.spec and c.spec.sell_from:
+        timing += "; crash sales one or two days late"
     st.markdown("#### Other option prices", help=(
         "One pricing assumption at a time, the others as in the sidebar: the skew multiplier m x 0.5, 0.75, 1.25 and 1.5; "
-        "the half-spread h at 0, 0.05, 0.1 and 0.2; the volatility multiplier nu at 0.8, 0.9, 1.1 and 1.2; rolls "
-        + ", ".join(map(str, OFFSETS)) + " business days later. Each one rebuilds the hedge and its frontier."))
+        "the half-spread h at 0, 0.05, 0.1 and 0.2; the volatility multiplier nu at 0.8, 0.9, 1.1 and 1.2"
+        f"{timing}. Each one rebuilds the hedge and its frontier."))
     sens_key = (key, args, common.fingerprint(core))  # a sweep belongs to this candidate, its arguments and sample
+    m, nu, h, off = args.pricing
+    variants = ([("skew", f"skew x{k:g}", (m * k, nu, h, off)) for k in (0.5, 0.75, 1.25, 1.5)]
+                + [("spread", f"spread {v:g}", (m, nu, v, off)) for v in (0.0, 0.05, 0.1, 0.2)]
+                + [("volatility", f"volatility x{v:g}", (m, v, h, off)) for v in (0.8, 0.9, 1.1, 1.2)]
+                + [("purchase day", f"bought {v} day{'s' * (v != 1)} later", (m, nu, h, v)) for v in offsets if len(offsets) > 1]
+                + [("crash sales", f"crash sales {v} day{'s' * (v != 1)} late", (m, nu, h, off, v)) for v in (1, 2)
+                   if c.spec and c.spec.sell_from])
     if c.spec is None or not c.model_priced:
         st.caption("Not model-priced: nothing to move")
-    elif st.button("Run 16 backtests (up to a minute)", key="run_sensitivity"):
-        m, nu, h, off = args.pricing
-        variants = ([("skew", f"skew x{k:g}", (m * k, nu, h, off)) for k in (0.5, 0.75, 1.25, 1.5)]
-                    + [("spread", f"spread {v:g}", (m, nu, v, off)) for v in (0.0, 0.05, 0.1, 0.2)]
-                    + [("volatility", f"volatility x{v:g}", (m, v, h, off)) for v in (0.8, 0.9, 1.1, 1.2)]
-                    + [("roll day", f"rolled {v} days later", (m, nu, h, v)) for v in OFFSETS])
+    elif st.button(f"Run {len(variants)} backtests (up to a minute)", key="run_sensitivity"):
         grid, out, dcol = tuple(table.index), [], d_name
         bar = st.progress(0.0)
-        # ponytail: serial, ~16 sleeve + frontier rebuilds (about a minute on a 1990 start); a process pool if it drags
+        # ponytail: serial, a sleeve + frontier rebuild each (under a minute on a 1990 start); a process pool if it drags
         for i, (name, label, pt) in enumerate(variants):
             bar.progress(i / len(variants), text=f"{label} ({i + 1} of {len(variants)})...")
             sl, cl = common.sleeve_cached(core, args.params, pt, args.chain_path, args.cover)

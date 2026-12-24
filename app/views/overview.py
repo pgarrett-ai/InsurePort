@@ -1,5 +1,6 @@
-"""Overview page: the case study's answer on one screen. Verdict cards, every haven's change in growth, what the
-Universa-style puts did in the crashes, how solid the numbers are, and how often crashes would have to come.
+"""Overview page: the case study's answer on one screen. Verdict cards, every haven's change in growth, when to sell the
+Universa-style puts in a crash and what they did in past ones, how solid the numbers are, and how often crashes would
+have to come.
 
 Reads figures/case_study_tables.md and the packaged S&P 500 years only: no market data, so it opens at once and
 offline. tests/test_app.py holds the words written out here to those tables."""
@@ -13,11 +14,11 @@ from insureport import catalog, charts, scenarios
 
 HEDGE = "universa_model"
 CARDS = {  # candidate: (label, detail)
-    HEDGE: ("Universa-style puts", "Far out-of-the-money S&P 500 puts, rebuilt with model prices. Universa's live rules are "
-            "not public. Sizes are tested on one roll day: see Roll-day luck."),
+    HEDGE: ("Universa-style puts", "Far out-of-the-money S&P 500 puts at model prices, bought every week and sold in parts "
+            "as a crash deepens. Universa's live rules are not public."),
     "dao_ch9": ("Deep OTM puts",
-                "A tenth of a percent of the portfolio a month on puts very far out of the money. The gain is gone without "
-                "the 2020 crash, or with the puts rolled a week later."),
+                "Half a percent of the portfolio a month on puts very far out of the money. The 2020 crash paid them well. "
+                "In each of the three decades before, growth fell."),
     "gold": ("Gold", "Measured from 2004. It fails on 10-year windows, since 2015 and without its best crash year."),
     "trend": ("Trend following", "Leaves stocks when their 12-month trend turns down. In the median resampled 25 years it "
               "loses a little growth.")}
@@ -60,6 +61,19 @@ with bars:
             "name": "haven", "w_eval": st.column_config.NumberColumn("weight", format="percent"),
             "d_cagr_bp": st.column_config.NumberColumn("growth change (bp a year)", format="%+d"),
             "verdict": st.column_config.Column("verdict", help=common.VERDICT_HELP), "put_based": "index puts"})
+    st.subheader("When to sell the puts", help=(
+        "A put is worth most near a crash's low and loses it in the rebound. The preset sells each put in fifths, from "
+        "half-way between the purchase-day index and the strike down to the strike, and buys the S&P 500 with the money. "
+        "Designed on US crashes, the rule was then run unchanged on 19 other stock indices: it beat never selling early in "
+        "all 19. Growth: the change over the S&P 500, basis points a year. A day late: every crash sale one trading day "
+        "after its signal."))
+    rules = common.case_table("t08b_selling_rules").set_index("rule")
+    rules = rules.loc[[catalog.sell_rule(x) for x in (None, catalog.UNIVERSA_SPEC.sell_from, 1.0)]]
+    st.table(pd.DataFrame(
+        {name: [common.signed(v, "+.0f") for v in rules[k]]
+         for name, k in (("Growth (bp)", "d_cagr_bp"), ("a day late (bp)", "d_cagr_day_late_bp"))}
+        | {k: [common.signed(common.pct(v), "+.1%") for v in rules[k]] for k in ("2008", "Q1 2020")},
+        index=[rule.capitalize() for rule in rules.index]))
 
 spx = scenarios.load_sp500_annual()
 sample = spx.loc[first.year + 1 : last.year - 1]  # the full calendar years behind the hedge's returns
@@ -79,17 +93,19 @@ with side:
     st.subheader("How solid is this?")
     check = common.case_table("t09_validation").set_index("target")
     rolls = common.case_table("t06c_roll_offsets").query("core == 'spx'").set_index("candidate").loc[HEDGE]
-    moved = [int(rolls[f"d_cagr_off{k}_bp"]) for k in (0, 5, 10, 15)]
+    moved = [int(rolls[f"d_cagr_off{k}_bp"]) for k in range(4)]
     own = points.loc[["pput_idx", "pput3m_idx", "cll_idx"], "d_cagr_bp"]
-    gaps = check["dcagr"].map(common.pct) * 100
+    gaps, good = check["dcagr"].map(common.pct) * 100, check["passed"] == "yes"
     c = common.cards()
-    c.metric("Option model", ":red[Fail]", help=(
-        f"Its copies of Cboe's PPUT, PPUT3M and CLL miss the real indices' growth by {gaps['PPUT']:+.1f}, "
-        f"{gaps['PPUT3M']:+.1f} and {gaps['CLL']:+.1f} points a year: it overcharges for puts near the market price."))
-    c.metric("Far OTM put prices", ":orange[Unchecked]", help=(
-        "No free index tracks puts far out of the money. The Universa-style and deep OTM results rest on these prices."))
+    c.metric("Option model", common.passes(good), help=(
+        "Its copies of Cboe's PPUT and PPUT3M stay within limits set beforehand. Its copy of the collar, CLL, strays too far "
+        f"from month to month. Growth against the real indices: {gaps['PPUT']:+.1f}, {gaps['PPUT3M']:+.1f} and "
+        f"{gaps['CLL']:+.1f} points a year."))
+    c.metric("Far OTM put prices", ":orange[3% low]", help=(
+        "Against a second source's quotes of S&P 500 ETF puts 25-35% out of the money, 2010-2023, the model is 3% too cheap in "
+        "the median: from 20% too cheap in 2018 to 17% too dear in 2013."))
     c.metric("Roll-day luck", f"{min(moved):+d} to {max(moved):+d} bp", help=(
-        "The Universa-style puts rolled 0, 5, 10 or 15 business days later change growth by "
+        f"The Universa-style puts traded {rolls['days'].replace('/', ', ')} business days later change growth by "
         f"{moved[0]:+d}, {moved[1]:+d}, {moved[2]:+d} or {moved[3]:+d} bp a year."))
     c.metric("Cboe's own indices", f"{own.min():+.0f} to {own.max():+.0f} bp", help=(
         "Cboe's put and collar indices (PPUT, PPUT3M, CLL) at 5%. They need no price model, and growth still fell."))

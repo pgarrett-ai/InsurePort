@@ -19,14 +19,14 @@ Experiments:
    stand-alone view;
 5. hold more equity: funding "relever" (100% core, the sleeve on credit) vs carve-out for the option sleeves;
 6. robustness: rolling 10-year win rate, the block bootstrap's p_beat at 5 / 10 / 20 years, decades, the
-   roll-offset sweep {0, 5, 10, 15} and the book bootstrap (joint / reshuffle / no-crash) for the insurance
+   options bought on other days (catalog.roll_offsets) and the book bootstrap (joint / reshuffle / no-crash) for the insurance
    archetype, the book's insurance cartoon on the 1928-latest annual table as a reference row;
 7. dice: the regime table, the Part One cartoons (insurance / alpha / store of value at 97/3 and 90/10, on
    1997-2016 next to the book's reported +67 / +18 / -17 bp, and on 1928-latest), estimated-mode dice for
    the model-priced sleeves with their breakeven crash frequency, and the crash-frequency sweep;
 8. pricing sensitivity of dao_ch9 and universa_model on the S&P 500 core: m x {0.5 .. 1.5}, nu {0.8 .. 1.2},
-   h {0, 0.05, 0.1, 0.2}, z_cap {2.5, 3, 4}, and beta {0, 0.5, 1} (DEVIATION from the brief, which lists the
-   first four: pricing.SKEW_BETA's docstring and scripts/calibrate.py promise the beta sweep here);
+   h {0, 0.05, 0.1, 0.2}, beta {0, 0.25, 0.5} and the crash sales one or two days late; universa_model's puts under
+   every selling rule of catalog.SELL_FROM;
 9. validation: replicate.validate (PPUT / PPUT3M / CLL) with the replica charts, and the Universa known-answer
    checks (self-reported, informational);
 10. crisis windows: the two option presets hedged vs unhedged vs 60/40.
@@ -42,6 +42,7 @@ runs them on the fixture panel); main() fetches, runs and writes. Edits no sourc
 import re
 import textwrap
 import time
+from dataclasses import replace
 from functools import cache
 from pathlib import Path
 
@@ -63,7 +64,6 @@ CORES = {"spx": "S&P 500 TR", "6040": "60/40 (S&P 500 TR / 10-year Treasury prox
          "tech": "concentrated tech sample (proxy-filled)"}
 HAVEN_SOURCES = tuple(sorted({c.source for c in CANDIDATES.values() if c.kind == "etf" or c.key == "sixty_forty"}))
 PRESETS = ("dao_ch9", "universa_model")  # experiments 8 and 10
-OFFSET_SWEEP = (0, *catalog.OFFSETS)
 DECADES = (1990, 2000, 2010, 2020)
 HORIZONS = (5, 10, 20)
 MODES = ("joint", "reshuffle", "no_crash")
@@ -75,8 +75,8 @@ VARIANTS = [  # (parameter, setting, pricing_kw): one assumption at a time from 
     *(("m", f"m x{k:g}", {"m": pricing.SKEW_MULT * k}) for k in (0.5, 0.75, 1.0, 1.25, 1.5)),
     *(("nu", f"nu {v:g}", {"nu": v}) for v in (0.8, 0.9, 1.0, 1.1, 1.2)),
     *(("h", f"h {v:g}", {"h": v}) for v in (0.0, 0.05, 0.1, 0.2)),
-    *(("z_cap", f"z_cap {v:g}", {"z_cap": v}) for v in (2.5, 3.0, 4.0)),
-    *(("beta", f"beta {v:g}", {"beta": v}) for v in (0.0, 0.5, 1.0)),
+    *(("beta", f"beta {v:g}", {"beta": v}) for v in (0.0, pricing.SKEW_BETA, 0.5)),
+    *(("crash sales", f"{v} day{'s' * (v > 1)} late", {"sell_lag": v}) for v in (1, 2)),  # specs sold in slices only
 ]
 SCENARIOS = (  # (window, start = the close it is measured from, end); peak-to-trough metrics.CRASHES dates for 2011/1998/1990
     ("2008", "2007-12-31", "2008-12-31"),
@@ -133,11 +133,11 @@ def evaluate_all(
 
 
 def _frontier(c: Candidate, core_r: pd.Series, mkt: pd.DataFrame, px: pd.DataFrame, beta_down: float,
-              pricing_kw: dict, grid: np.ndarray) -> pd.DataFrame:
-    """The carve-out frontier table of c's sleeve rebuilt with pricing_kw, over grid."""
+              pricing_kw: dict, grid: np.ndarray) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The carve-out frontier table and NAVs of c's sleeve rebuilt with pricing_kw, over grid."""
     s, cal = catalog.build_sleeve(c, mkt, px, core_r, beta_down, pricing_kw=pricing_kw)
     s.attrs = {}
-    return catalog.funded_frontier(core_r, s, np.asarray(grid, dtype=float), cal, Policy(), "carve_out", mkt["rf"])[0]
+    return catalog.funded_frontier(core_r, s, np.asarray(grid, dtype=float), cal, Policy(), "carve_out", mkt["rf"])
 
 
 def _d_cagr(t: pd.DataFrame, w: float) -> float:
@@ -283,19 +283,19 @@ def decade_table(rows: dict) -> pd.DataFrame:
 
 def offset_table(rows: dict, cores: dict[str, pd.Series], mkt: pd.DataFrame, px: pd.DataFrame,
                  candidates: dict[str, Candidate]) -> pd.DataFrame:
-    """Experiment 6: the roll-offset sweep for every candidate with option rolls (a spec): dCAGR at w_eval with
-    every roll moved 0, 5, 10, 15 business days later (option_sleeve's offset_bdays; offset 0 is the evaluated
-    sleeve), in bp, and the spread (max - min) across offsets: path dependence on the roll calendar."""
+    """Experiment 6: every candidate with option rolls (a spec), bought and sold `days` trading days later: as scheduled
+    (the evaluated sleeve), then a quarter, a half and three quarters of the gap between two purchases (catalog.roll_offsets):
+    dCAGR at w_eval in bp, and the spread (max - min): how much of the result is the luck of the calendar."""
     recs = []
     for (core, key), r in rows.items():
         c = candidates[key]
         if c.spec is None:
             continue
-        w = w_eval(r)
-        d = {k: _d_cagr(r["_table"] if k == 0 else _frontier(c, cores[core], mkt, px, r["_beta"], {"offset_bdays": k},
-                                                             [0.0, w]), w) for k in OFFSET_SWEEP}
-        recs.append({"core": core, "candidate": key, "w_eval": w, **{f"d_cagr_off{k}_bp": v for k, v in d.items()},
-                     "spread_bp": max(d.values()) - min(d.values())})
+        w, days = w_eval(r), (0, *catalog.roll_offsets(c.spec))
+        d = [_d_cagr(r["_table"] if k == 0 else _frontier(c, cores[core], mkt, px, r["_beta"], {"offset_bdays": k},
+                                                          [0.0, w])[0], w) for k in days]
+        recs.append({"core": core, "candidate": key, "w_eval": w, "days": "/".join(map(str, days)),
+                     **{f"d_cagr_off{i}_bp": v for i, v in enumerate(d)}, "spread_bp": max(d) - min(d)})
     return pd.DataFrame(recs)
 
 
@@ -429,14 +429,33 @@ def crash_sweep_table(rows: dict) -> pd.DataFrame:
 
 def sensitivity_table(c: Candidate, core_r: pd.Series, mkt: pd.DataFrame, px: pd.DataFrame, beta_down: float,
                       w: float) -> pd.DataFrame:
-    """Experiment 8: the base pricing, then each VARIANTS setting alone: the rebuilt sleeve's uncapped w* over c's
-    grid and its dCAGR at w (bp)."""
+    """Experiment 8: the base pricing, then each VARIANTS setting alone (late crash sales only where c sells in slices): the
+    rebuilt sleeve's uncapped w* over c's grid and its dCAGR at w (bp)."""
     grid = np.array(sorted({0.0, *c.w_grid}))
     recs = []
     for param, setting, kw in [("base", "base", {}), *VARIANTS]:
-        t = _frontier(c, core_r, mkt, px, beta_down, kw, grid)
+        if "sell_lag" in kw and not c.spec.sell_from:
+            continue
+        t, _ = _frontier(c, core_r, mkt, px, beta_down, kw, grid)
         recs.append({"parameter": param, "setting": setting, "w_star": backtest.best_allocation(t, None),
                      "d_cagr_bp": _d_cagr(t, w)})
+    return pd.DataFrame(recs)
+
+
+def selling_table(c: Candidate, core_r: pd.Series, mkt: pd.DataFrame, px: pd.DataFrame, beta_down: float,
+                  w: float) -> pd.DataFrame:
+    """Experiment 8: c's puts under every selling rule of catalog.SELL_FROM, at w: dCAGR (bp), the same with each crash sale
+    a trading day late, the change in the portfolio's return over 2008 and Q1 2020 (SCENARIOS; NaN outside the sample) and
+    its median change over the years with the S&P 500 above -15% (catalog.calm_years)."""
+    annual, recs = scenarios.load_sp500_annual(), []
+    for x in catalog.SELL_FROM:
+        ruled = replace(c, spec=replace(c.spec, sell_from=x))
+        t, nav = _frontier(ruled, core_r, mkt, px, beta_down, {}, [0.0, w])
+        late, _ = _frontier(ruled, core_r, mkt, px, beta_down, {"sell_lag": 1}, [0.0, w])
+        gain = scenario_table({"w": nav[w], "u": nav[0.0]}).set_index("window")
+        recs.append({"rule": catalog.sell_rule(x), "d_cagr_bp": _d_cagr(t, w), "d_cagr_day_late_bp": _d_cagr(late, w),
+                     **{k: gain.at[k, "w"] - gain.at[k, "u"] for k in ("2008", "Q1 2020")},
+                     "calm_years": float(catalog.calm_years(nav[w], nav[0.0], annual).median())})
     return pd.DataFrame(recs)
 
 
@@ -598,7 +617,7 @@ def main() -> None:
           sleeve_score_table(rows), "shock20_pnl: an S&P 500 portfolio's P&L over a -20% month with VIX at "
                                     f"{catalog.SHOCK_VIX[1]:g} after it, whatever the core; at 3.33% where the grid "
                                     "holds it, else at w_scores. calm_year_bleed: the mean change in years with the "
-                                    "S&P 500 above -15%; 2020 is one, and it alone lifts the Dao preset's mean to about 0.")
+                                    "S&P 500 above -15%; 2020 is one of them and can turn this mean by itself.")
     ce = ce_table(rows)
     table("t03c_ce_plane", "the cost-effectiveness plane at w_eval: arithmetic cost, volatility tax saved, dCAGR", ce)
     table("t04_aqr", "the AQR tests: hold less equity at equal drawdown or equal CAGR; the critic's view", aqr_table(rows))
@@ -637,7 +656,9 @@ def main() -> None:
     table("t06b_decades", "dCAGR at w_eval by decade (bp/yr)", decade_table(rows),
           "n/a: less than a year of the decade is in the sample.")
     off = offset_table(rows, cores, mkt, px, CANDIDATES)
-    table("t06c_roll_offsets", "roll-offset sweep: dCAGR at w_eval with rolls k business days later (bp/yr)", off)
+    table("t06c_roll_offsets", "dCAGR at w_eval with the options bought and sold on other days (bp/yr)", off,
+          "days: how many trading days later the four runs trade: 0, then a quarter, a half and three quarters of the gap "
+          "between two purchases.")
     table("t06d_book_bootstrap", "book bootstrap, insurance archetype: 25-year median dCAGR and P(beat) by mode",
           book_bootstrap_table(rows))
     for col, name, fmt, title in (("rolling10_win_rate", "rolling10", ".0%", "Share of rolling 10-year windows the "
@@ -646,10 +667,10 @@ def main() -> None:
                                    "at w_eval")):
         wide = rob.pivot(index="candidate", columns="core", values=col).reindex(index=list(CANDIDATES), columns=list(cores))
         figs.append(save(bars(wide.rename(columns=CORES), title, "candidate", "share (%)", fmt), f"cs_06_{name}"))
-    spx_off = off[off["core"] == "spx"].set_index("candidate")[[f"d_cagr_off{k}_bp" for k in OFFSET_SWEEP]]
-    figs.append(save(bars(spx_off.rename(columns=lambda c: f"offset {c[10:-3]} bdays"), "Roll-offset sweep on the S&P "
-                          "500 TR core: dCAGR at w_eval by roll offset", "candidate", "dCAGR (bp/yr)", "+.0f"),
-                     "cs_06_roll_offsets_spx"))
+    spx_off = off[off["core"] == "spx"].set_index("candidate")[[f"d_cagr_off{i}_bp" for i in range(4)]]
+    spx_off.columns = ["as scheduled", "a quarter of the gap later", "half the gap later", "three quarters later"]
+    figs.append(save(bars(spx_off, "Options bought on other days, S&P 500 TR core: dCAGR at w_eval, by share of the gap "
+                          "between two purchases", "candidate", "dCAGR (bp/yr)", "+.0f"), "cs_06_roll_offsets_spx"))
 
     # 7. dice
     spx_annual = scenarios.load_sp500_annual()
@@ -680,16 +701,23 @@ def main() -> None:
         r, w = rows["spx", key], catalog.PRESET_W[key]
         sens = sensitivity_table(CANDIDATES[key], cores["spx"], mkt, px, r["_beta"], w)
         table(f"t08_sensitivity_{key}", f"{key} on the S&P 500 TR core: w* and dCAGR at w = {w:.2%} by pricing "
-              "assumption", sens, f"base: m {pricing.SKEW_MULT:g}, nu 1, h {catalog.H_DEFAULT:g}, z_cap "
-              f"{pricing.Z_CAP:g}, beta {pricing.SKEW_BETA:g}.")
+              "assumption", sens, f"base: m {pricing.SKEW_MULT:g}, nu 1, h {catalog.H_DEFAULT:g}, beta "
+              f"{pricing.SKEW_BETA:g}.")
         bars_ = backtest.tornado_rows(sens.iloc[1:], "d_cagr_bp", sens.at[0, "d_cagr_bp"])
         fig = charts.tornado(bars_, f"dCAGR at w = {w:.2%} (bp/yr)")
         fig.update_layout(title=f"{CANDIDATES[key].name}, S&P 500 TR core: sensitivity of dCAGR at w = {w:.2%} to the "
                                 "pricing assumptions")
         figs.append(save(fig, f"cs_08_tornado_{key}"))
+    w = catalog.W_UNIVERSA
+    table("t08b_selling_rules", f"universa_model on the S&P 500 TR core at w = {w:.2%}, by when its puts are sold in a crash",
+          selling_table(CANDIDATES["universa_model"], cores["spx"], mkt, px, rows["spx", "universa_model"]["_beta"], w),
+          "in fifths: a fifth of each put at the first close at or below each of five levels, from that share of the way "
+          "between the purchase-day index and the strike down to the strike; the rest at the scheduled sale. The preset starts "
+          f"at {catalog.UNIVERSA_SPEC.sell_from:.0%}. 2008, Q1 2020 and calm_years (the median year with the S&P 500 above "
+          "-15%): the change in the portfolio's return.")
 
     # 9. validation and the Universa known answers
-    table("t09_validation", "pricer validation against Cboe PPUT, PPUT3M and CLL (out of sample)",
+    table("t09_validation", "pricer validation against Cboe PPUT, PPUT3M and CLL (indices it was not fitted to)",
           validation_table(mkt, pput3m))
     table("t09b_universa", "Universa known-answer checks: the 96.67/3.33 model portfolio (informational)",
           catalog.universa_checks(rows["spx", "universa_model"]["_nav"][catalog.W_UNIVERSA], mkt["spxtr"]),

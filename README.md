@@ -2,21 +2,22 @@
 
 Does portfolio insurance raise this portfolio's compound growth rate? InsurePort takes a portfolio of US-listed holdings, measures its exposure to crashes, proposes safe-haven sleeves and tests each one. The test comes from Mark Spitznagel of Universa Investments (*Safe Haven: Investing for Financial Storms*, 2021): a hedge is worth holding only if adding it raises the geometric (compound) return of the whole portfolio, not just if it cuts losses. The critics' tests run next to his, so both scorecards are on the screen. The tool takes no side.
 
-> **Validation status: FAIL.** Option prices in InsurePort are model-priced, not traded quotes. Out of sample, the pricer tracks the path of Cboe's PPUT and PPUT3M put-protection indices closely (tracking error 1.19% and 0.92% a year, hedge-P&L correlation 0.981), but its replicas trail their level by 1.68 and 1.33 points a year, and the CLL collar replica misses its tracking-error limit. All three targets fail at least one pre-registered tolerance ([details](#how-the-option-prices-are-made-and-validated)). Every option result in the app and the case study is conditional on this pricer.
+> **Validation status: 2 of 3 targets pass.** Option prices in InsurePort are model-priced, not traded quotes. The pricer is fitted to S&P 500 ETF option quotes of 2008-2025 and checked against three Cboe indices it was not fitted to. Its replicas of the PPUT and PPUT3M put-protection indices stay inside every pre-registered tolerance (tracking error 1.07% and 0.74% a year, growth 0.20 and 0.29 points a year under the index). Its CLL collar replica fails on tracking error ([details](#how-the-option-prices-are-made-and-validated)). No index checks the far out-of-the-money puts that the Universa-style presets buy. Every option result in the app and the case study is conditional on this pricer.
 
 ## What it does
 
 - **Diagnostics.** CAGR against the arithmetic mean and the volatility tax between them, drawdowns and time under water, beta and downside beta to the S&P 500, returns over the named crash windows inside the sample (11 are defined, 1987 to 2025; the 1990 panel holds 10), concentration (HHI, effective number of holdings) and the SPX / XSP put notional that would hedge the downside beta.
 - **Candidate sleeves.** A catalog of 20 editable presets: 19 safe havens sorted into the book's archetypes (insurance, alpha, store of value) and a 60/40 reference row. The havens are far out-of-the-money SPX put programs (a Universa-style 96.67/3.33 model portfolio, the *Dao of Capital* ch. 9 prototype), a put spread, a protective put, a collar, the real Cboe PPUT, PPUT3M, CLL and VXTH index levels, Cambria's TAIL ETF and a TAIL proxy rebuilt from its filings, T-bills, Treasuries, gold, S&P 500 trend following and a managed-futures ETF. A shortlist is suggested from the diagnostics.
+- **When to sell.** A put is worth most near the low of a crash. The Universa-style presets sell each put in fifths on the way down to its strike and buy the portfolio with the money. The Stress lab sets that rule against never selling early and against waiting for the strike. The rule was designed on US crashes, then run unchanged on 19 other stock indices ([`figures/selling_rules.md`](figures/selling_rules.md)).
 - **The three tests.** The historical frontier: the portfolio holds (1 - w) of the core and w of the sleeve for every w on a grid, and the CAGR-maximizing weight w* is the empirical Kelly choice. The bootstraps: a stationary block bootstrap of the paired portfolios and the book's 25-year annual bootstrap. The dice: Spitznagel's regime engine on calendar-year S&P 500 returns since 1928, with the Kelly weight and the crash frequency at which a hedge breaks even.
-- **The critics' tests.** Hold less equity instead: the sleeve against the T-bill frontier at the same maximum drawdown and at the same CAGR (AQR's test). The sleeve on its own: CAGR, Sharpe ratio, alpha and beta. Roll timing: the same strategy rolled 5, 10 and 15 business days later. Pricing sensitivity: the wing slope, the volatility risk premium, the spread and the roll offset, one at a time (the case study adds the far-wing shape and the slope's SKEW sensitivity). Hold more equity: the hedge financed on top of a fully invested core.
+- **The critics' tests.** Hold less equity instead: the sleeve against the T-bill frontier at the same maximum drawdown and at the same CAGR (AQR's test). The sleeve on its own: CAGR, Sharpe ratio, alpha and beta. Purchase days: the same strategy bought on other days of the month. Pricing sensitivity: the wing slope, the volatility risk premium, the spread, the purchase day and late crash sales, one at a time (the case study adds the slope's SKEW sensitivity). Hold more equity: the hedge financed on top of a fully invested core.
 - **Real option data adapter.** A purchased end-of-day SPX chain (historicaloptiondata.com, Cboe DataShop, ORATS or OptionMetrics IvyDB layouts) is read into one schema. Option sleeves then open listed contracts and price from its quotes, and fall back to the model only where a quote is missing.
 
 Each candidate ends with a verdict: cost-effective (robust), cost-effective (fragile), not cost-effective, or insufficient history.
 
 ## Case study
 
-[`CASE_STUDY.md`](CASE_STUDY.md) runs every candidate on three cores (the S&P 500 TR, a 60/40 and a concentrated tech sample) from 1990-01-02 to 2026-10-09. Under model prices, five of the six model-priced option presets lowered every core's CAGR at any share of the portfolio. The sixth, the *Dao of Capital* prototype, added 8 bp a year to the S&P 500 at a 0.10% weight and 4 bp to the tech sample at 0.05%; without 2020, or with the puts rolled a week later, that gain is a loss. [METHODOLOGY.md, section 9](METHODOLOGY.md#9-case-study-summary) summarizes the rest.
+[`CASE_STUDY.md`](CASE_STUDY.md) runs every candidate on three cores (the S&P 500 TR, a 60/40 and a concentrated tech sample) from 1990-01-02 to 2026-10-09. Under model prices, all six model-priced option presets lowered every core's CAGR at any share of the portfolio. At its published 3.33% the Universa-style sleeve costs the S&P 500 113 bp a year, and 163 bp when its puts are never sold early. From March 2008 to March 2020, the window of Universa's April 2020 letter, it adds 1.2 points a year to the S&P 500, against a self-reported 3.6. [METHODOLOGY.md, section 9](METHODOLOGY.md#9-case-study-summary) summarizes the rest.
 
 ## Screens
 
@@ -64,15 +65,16 @@ The first run downloads the market panel (13 series from Yahoo Finance, Cboe and
 
 To use real option prices, put a vendor CSV or zip in `data/chains/` and pick it on the Candidates page.
 
-The two scripts regenerate the published numbers (network required):
+Three scripts regenerate the published numbers (network required):
 
 ```bash
 pip install -e ".[case-study]"      # kaleido, for PNG figures
 python scripts/calibrate.py         # pricer validation: figures/validation_table.md
+python scripts/selling_rules.py     # the crash-sale rule on 20 stock indices: figures/selling_rules.md
 python scripts/case_study.py        # CASE_STUDY.md's tables and figures: figures/case_study_tables.md, figures/cs_*.png
 ```
 
-`scripts/case_study.py` takes about five minutes. Without a working kaleido both scripts write HTML figures instead.
+`scripts/case_study.py` takes about five minutes. Without a working kaleido it and `scripts/calibrate.py` write HTML figures instead.
 
 ## Tests
 
@@ -80,7 +82,7 @@ python scripts/case_study.py        # CASE_STUDY.md's tables and figures: figure
 pytest -q
 ```
 
-421 tests, offline by construction. `tests/conftest.py` sets `INSUREPORT_OFFLINE=1`, which makes both network seams in `src/insureport/data.py` raise, and points the cache at a temporary directory. I/O is monkeypatched, the market tests run on a committed 2018-2019 fixture panel, and each Streamlit page has a smoke test through `streamlit.testing`. The suite runs in about a minute.
+414 tests, offline by construction. `tests/conftest.py` sets `INSUREPORT_OFFLINE=1`, which makes both network seams in `src/insureport/data.py` raise, and points the cache at a temporary directory. I/O is monkeypatched, the market tests run on a committed 2018-2019 fixture panel, and each Streamlit page has a smoke test through `streamlit.testing`. The suite runs in about a minute.
 
 ## Data sources and coverage
 
@@ -102,25 +104,28 @@ No synthetic option is priced before 1990. Before the Treasury ETFs start in 200
 
 ## How the option prices are made and validated
 
-Each SPX option is priced with Black-Scholes-Merton at an implied volatility read from a surface rebuilt every day from the Cboe VIX term structure (VIX9D, VIX, VIX3M, VIX6M and VIX1Y as variance-swap pillars) and the Cboe SKEW index. The put wing is linear in standardized moneyness, with a slope anchored to one observed SPX smile (the 2026-10-08 Cboe XSP chain) and damped in SKEW; the smile is normalized so its mean variance equals the variance-swap level and capped so put prices never fall as the strike rises. The pricer is validated, not fitted: replicas of Cboe's PPUT, PPUT3M and CLL strategy indices, built from model prices under Cboe's conventions, are compared out of sample with the real index levels against tolerances written down before the run. They follow the indices' path but trail their level, so the model's near-money puts are richer than Cboe's fills, and no free index validates the far wing where the Universa-style presets buy.
+Each SPX option is priced with Black-Scholes-Merton at an implied volatility read from a surface rebuilt every day from the Cboe VIX term structure (VIX9D, VIX, VIX3M, VIX6M and VIX1Y as variance-swap pillars) and the Cboe SKEW index. The smile is a straight line in standardized moneyness. Its slope, the slope's response to SKEW and its level at the money are fitted to 1.5 million end-of-day quotes of options on SPY, the S&P 500 ETF, from 2008 to 2025. Fitted on either half of those years, it prices the other half as well as a fit on that half does. The slope is capped so put prices never fall as the strike rises.
 
-| Target | Out-of-sample window | Tracking error (limit) | dCAGR (absolute limit) | Hedge-P&L correlation (limit) | Result |
+Two checks use data the fit did not see. Replicas of Cboe's PPUT, PPUT3M and CLL strategy indices, built from model prices under Cboe's conventions, are compared with the real index levels against tolerances written down before the first run. They cover puts 5% to 10% out of the money. For puts 25% to 35% out of the money, a second source's SPY quotes of 2010 to 2023 put the model 3% too cheap in the median, from 20% too cheap in 2018 to 17% too dear in 2013. The quote files are not redistributed here.
+
+| Target | Window | Tracking error (limit) | dCAGR (absolute limit) | Hedge-P&L correlation (limit) | Result |
 |---|---|---|---|---|---|
-| PPUT | 2016-01 to 2026-10 | 1.19% (1.50%) | -1.68% (0.50%) | 0.981 (0.90) | FAIL (dCAGR) |
-| PPUT3M | 2016-01 to 2026-10 | 0.92% (2.00%) | -1.33% (0.75%) | 0.981 (0.85) | FAIL (dCAGR) |
-| CLL | 2008-09 to 2026-10 | 3.59% (2.50%) | -0.71% (1.00%) | 0.947 (0.85) | FAIL (tracking error) |
+| PPUT | 2016-01 to 2026-12 | 1.07% (1.50%) | -0.20% (0.50%) | 0.985 (0.90) | PASS |
+| PPUT3M | 2016-01 to 2026-12 | 0.74% (2.00%) | -0.29% (0.75%) | 0.988 (0.85) | PASS |
+| CLL | 2008-09 to 2026-12 | 3.18% (2.50%) | -0.02% (1.00%) | 0.959 (0.85) | FAIL (tracking error) |
 
 Monthly returns, replica minus index; from `figures/validation_table.md`, written by `scripts/calibrate.py`. The method, the conventions and the full table are in [METHODOLOGY.md, section 3](METHODOLOGY.md#3-option-pricing) and [section 5](METHODOLOGY.md#5-validation).
 
 ## Known limitations
 
-- **Model-priced options.** Option results come from a model, not from traded quotes, and the model fails its validation on level (above). The protective put and collar are probably conservative, because the model's near-money puts cost more than Cboe's index fills.
-- **Far-wing uncertainty.** The far wing rests on one calm day of real quotes and an assumed SKEW sensitivity. On that day the model matched 30% out-of-the-money put mids within about 5% at 29 to 84 days (market / model 0.96 to 1.05). One assumption at a time, the *Dao* preset's dCAGR at a 0.50% weight moves from -85 bp (base) to +258 bp with today's slope and the wing flat past three standard deviations (z_cap 3, also the verdict's wing robustness check), and runs from -331 bp to +246 bp across SKEW sensitivities of 0 to 1.
+- **Model-priced options.** Option results come from a model, not from traded quotes. No option quotes stand behind the years before 2008. Against PPUT's 1990-2015 history the model's near-the-money puts look dear by half a point to a point a year at full coverage, so the protective put and the collar are on the cautious side there.
+- **Far-wing uncertainty.** Far puts hang on the smile's slope: a tenth more makes a put 30% out of the money about 40% dearer. At three quarters of the slope the Universa-style sleeve's -113 bp a year becomes +65 bp, at 1.25 times -158 bp (case study t08). By year, the model was between 20% too cheap and 17% too dear against the second source.
+- **The crash-sale rule leans on few crashes.** It was fixed on crashes before 2008, but with 2008 and 2020 already known. Without 1987, 2008 and 2020 its average gain on the 19 other indices falls from 62 to 35 bp a year. A sale made one day late gives back 30 of its 50 bp on the S&P 500 since 1990.
 - **AM settlement and fills.** Cboe settles at the AM Special Opening Quotation and fills at an intraday VWAP; the replicas use the `^GSPC` open and closing marks. On 175 of the 312 PPUT roll days from 1990 to 2015 Yahoo's open equals the previous close.
-- **Volatility risk premium.** Options are priced at the variance-swap level (nu = 1). Pricing at 0.8 times it moves the *Dao* preset at a 0.50% weight from -85 bp to +415 bp.
-- **Path dependence.** Across roll dates 0, 5, 10 and 15 business days late, the Universa-style sleeve's dCAGR spans 210 bp and the *Dao* preset's 108 bp at a 0.10% weight (case study t06c).
+- **Volatility risk premium.** Options are priced at the variance-swap level (nu = 1). Pricing at 0.8 times it moves the Universa-style sleeve from -113 bp to +140 bp.
+- **Path dependence.** Over four choices of purchase day the *Dao* preset, which buys once a month, runs from -474 to -294 bp at a 0.50% weight. The Universa-style sleeve buys every week and runs from -118 to -108 bp (case study t06c).
 - **Few crashes.** The options era since 1990 holds three crash years (S&P 500 down 15% or more). Bootstraps resample these events; they cannot add new ones.
-- **In-sample w\*.** The weight is chosen on the history it is scored on. The bootstraps, rolling windows, the post-2015 sample and the roll-offset sweep are guardrails, not proof.
+- **In-sample w\*.** The weight is chosen on the history it is scored on. The bootstraps, rolling windows, the post-2015 sample and the purchase-day sweep are guardrails, not proof.
 - **Survivorship and hindsight.** A portfolio of today's holdings carries survivorship, and the presets come from descriptions published after the fact.
 - **Short histories.** TAIL (from 2017) and DBMF (from 2019) have fewer than 10 years and are reported as insufficient history.
 - **Not modelled.** Taxes, margin, contract granularity, capacity, financing beyond T-bills plus 50 bp, and Cboe's CLL cross-roll. Universa's figures are self-reported and hypothetical, and serve as consistency checks only.
@@ -135,7 +140,7 @@ The full list is in [METHODOLOGY.md, section 10](METHODOLOGY.md#10-limitations-a
 2. [Data](METHODOLOGY.md#2-data): endpoints, coverage, the market panel, rates, back-fill and caching.
 3. [Option pricing](METHODOLOGY.md#3-option-pricing): the volatility surface, the smile, its caps and its limits.
 4. [Sleeves](METHODOLOGY.md#4-sleeves): premium and overlay accounting, rolls, settlement and the 20 presets.
-5. [Validation](METHODOLOGY.md#5-validation): the Cboe replicas, the tolerances and the results.
+5. [Validation](METHODOLOGY.md#5-validation): the Cboe replicas, the tolerances and the results, a second source for far puts and the evidence for the crash sales.
 6. [Backtest engine](METHODOLOGY.md#6-backtest-engine): rebalancing, costs, funding, the frontier and the AQR twins.
 7. [Scenario engines](METHODOLOGY.md#7-scenario-engines): regimes, Kelly, the breakeven crash frequency and the bootstraps.
 8. [Suggestions, verdicts and the two scorecards](METHODOLOGY.md#8-suggestions-verdicts-and-the-two-scorecards).

@@ -12,8 +12,8 @@ mid, closed at its bid (a short leg at its ask), the model filling the days with
 without one (counted in fallback_quotes; a stale input under a quote is not), intrinsic at expiry, the leg
 ledger's source, monetize re-opens on the chain, the listed monthly kept under a holiday third Friday
 (Thursday listing, inside or past the panel), a pre-2015 Saturday expiration (also on a panel ending on
-its Friday) and offset rolls, a chain short of the target expiry left to the model unless its listing
-outlives the leg, and the no-chain fallback count of a close on carried inputs.
+its Friday) and offset rolls, a later one for the weekly purchases sold after it, a chain short of the target expiry left
+to the model unless its listing outlives the leg, and the no-chain fallback count of a close on carried inputs.
 
 Why: real end-of-day quotes replace the model wherever a user has bought them, so every vendor header
 must land on the same columns and every sleeve price must come from the quote it claims. Offline: the
@@ -352,6 +352,23 @@ def test_option_sleeve_chain_keeps_the_listed_monthly_under_offsets_and_short_ch
     held = OptionSpec((Leg("P", otm=0.25, tenor_months=2, hold_months=1),))
     g = sleeves.option_sleeve(mkt, held, chain=feb_only).attrs["legs"][0]
     assert (g["expiry"], g["source"], g["unit_cost"]) == (FEB, "chain", 1.2)
+
+
+def test_option_sleeve_weekly_buys_take_a_listing_that_outlives_their_sale():
+    # only monthlies are listed. The later purchases of a month are sold up to three weeks after the first, so on its
+    # monthly they would expire before their sale: worth nothing, or no hedge at all, until then
+    mkt = _panel(130)
+    ch = _chain([(t, e, 3000.0, "P", 1.0, 1.2) for t in mkt.index for m in range(1, 13)
+                 if (e := sleeves.third_friday(2019, m)) > t])
+    early = OptionSpec((Leg("P", otm=0.25, tenor_months=2, hold_months=2),), premium_frac=0.06, budget_base="anchor",
+                       roll_when="month_start", buys_per_month=4)  # sold about two weeks before its expiry
+    for spec, left in ((OptionSpec((PUT25,), mode="overlay", buys_per_month=4), 0), (early, 11)):
+        legs = [g for g in sleeves.option_sleeve(mkt, spec, chain=ch).attrs["legs"] if g["closed_on"] is not None]
+        assert len(legs) > 12 and {g["source"] for g in legs} == {"chain"}
+        assert min((g["expiry"] - g["close_date"]).days for g in legs) >= left
+    # a day's delay is not a later purchase: the month's first keeps its own monthly
+    late = sleeves.option_sleeve(mkt, early, offset_bdays=1, chain=ch).attrs["legs"][0]
+    assert (late["open_date"], late["expiry"]) == (pd.Timestamp("2019-01-02"), MAR)
 
 
 def test_option_sleeve_monetize_reopens_on_the_chain():

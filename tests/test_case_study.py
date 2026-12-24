@@ -1,10 +1,10 @@
 """Tests for scripts/case_study.py, the case study's table builders: the three cores (the S&P 500 TR, the
 monthly 60/40 on the 10-year proxy, the proxy-filled sample portfolio), the cores and candidate tables, the
 frontier, sleeve-score, cost-effectiveness-plane, verdict-matrix, AQR, relever, robustness (rolling, block
-bootstrap, decades, roll offsets, the book bootstrap reshuffling the haven's years rather than the
+bootstrap, decades, purchase days, the book bootstrap reshuffling the haven's years rather than the
 portfolio's, with the book's cartoon as its reference row), dice (the book's Part One cartoons reproduced on
 the packaged annual table, the estimated mode with its breakeven crash frequency and the cartoon's reference
-row, the crash-frequency sweep), pricing-sensitivity,
+row, the crash-frequency sweep), pricing-sensitivity, selling-rule,
 validation and crisis-window tables, each run on the 2018-2019 fixture panel with a tiny grid and checked
 for its columns and one row per (core, candidate) it covers; the weight the post-processing reads a
 candidate at; the markdown writer's cell formats and its round trip through the reader.
@@ -165,8 +165,9 @@ def test_robustness_tables():
     got = d.set_index(["core", "candidate"]).loc[("spx", "gold")]
     assert got["d_2010s_bp"] == pytest.approx(sub.at[2010, "d_cagr"] * 1e4) and np.isnan(got["d_1990s_bp"])
     o = cs.offset_table(rows(), cores(), MKT, PX, TINY)
-    assert {"core", "candidate", "w_eval", "d_cagr_off0_bp", "d_cagr_off5_bp", "d_cagr_off10_bp",
-            "d_cagr_off15_bp", "spread_bp"} <= set(o.columns)
+    assert list(o.columns) == ["core", "candidate", "w_eval", "days", "d_cagr_off0_bp", "d_cagr_off1_bp", "d_cagr_off2_bp",
+                               "d_cagr_off3_bp", "spread_bp"]
+    assert set(o["days"]) == {"0/1/2/3"}  # both buy every week: the days between two purchases
     assert set(zip(o["core"], o["candidate"])) == {(c, k) for c, k in PAIRS if TINY[k].spec is not None}
     b = cs.book_bootstrap_table(rows(), paths=100)
     assert {"core", "candidate", "w_eval", "years"} | {f"{m}_{x}" for m in cs.MODES for x in ("d_cagr_p50_bp", "p_beat")} \
@@ -240,15 +241,31 @@ def test_sensitivity_table_sweeps_every_pricing_knob_one_at_a_time():
     c, core = TINY["universa_model"], cores()["spx"]
     t = cs.sensitivity_table(c, core, MKT, PX, 1.0, catalog.W_UNIVERSA)
     assert list(t.columns) == ["parameter", "setting", "w_star", "d_cagr_bp"]
-    assert t["parameter"].tolist() == ["base", *(p for p, _, _ in cs.VARIANTS)]
     n = dict(t["parameter"].value_counts())
-    assert n == {"base": 1, "m": 5, "nu": 5, "h": 4, "z_cap": 3, "beta": 3}
+    assert n == {"base": 1, "m": 5, "nu": 5, "h": 4, "beta": 3, "crash sales": 2}
     base = t.at[0, "d_cagr_bp"]
-    for p in ("m", "nu", "beta"):  # x1 / 1 / 0.5 is the base setting itself
+    for p in ("m", "nu", "beta"):  # x1 / 1 / 0.25 is the base setting itself
         assert t.loc[t["parameter"] == p, "d_cagr_bp"].sub(base).abs().min() == pytest.approx(0, abs=1e-9)
     assert t.loc[t["parameter"] == "nu", "d_cagr_bp"].nunique() > 1
     bars = backtest.tornado_rows(t.iloc[1:], "d_cagr_bp", base)
     assert len(bars) == 5
+    held = cs.sensitivity_table(TINY["prot_put"], core, MKT, PX, 1.0, 0.1)
+    assert "crash sales" not in set(held["parameter"])  # nothing of it is sold early
+
+
+def test_selling_table_compares_the_rules_on_the_same_puts():
+    c, core = TINY["universa_model"], cores()["spx"]
+    w = catalog.W_UNIVERSA
+    t = cs.selling_table(c, core, MKT, PX, 1.0, w).set_index("rule")
+    assert list(t.columns) == ["d_cagr_bp", "d_cagr_day_late_bp", "2008", "Q1 2020", "calm_years"]
+    assert t.index.tolist() == [catalog.sell_rule(x) for x in catalog.SELL_FROM]
+    assert t[["2008", "Q1 2020"]].isna().all().all()  # neither is in the fixture
+    row, preset = rows()["spx", "universa_model"], catalog.sell_rule(c.spec.sell_from)
+    assert t.at[preset, "d_cagr_bp"] == pytest.approx((row["_table"].at[w, "cagr"] - row["_table"].at[0.0, "cagr"]) * 1e4)
+    ann = metrics.full_year_returns(row["_nav"][[0.0, w]])  # one full year, 2019: a calm one
+    assert t.at[preset, "calm_years"] == pytest.approx(float((ann[w] - ann[0.0]).iloc[0]))
+    assert t.at["never early", "d_cagr_bp"] == pytest.approx(t.at["never early", "d_cagr_day_late_bp"])  # nothing to be late
+    assert t.at[preset, "d_cagr_bp"] != pytest.approx(t.at[preset, "d_cagr_day_late_bp"])
 
 
 def test_validation_and_scenario_tables():

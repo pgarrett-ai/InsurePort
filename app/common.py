@@ -67,8 +67,9 @@ RULES = {"preset": "each haven's own", "events": "option roll days"}  # rebalanc
 DEFAULTS = {"start": date(1990, 1, 1), "end": None, "dd_cap": 0.30, "rebalance": "preset", "band": None,
             "tc": Policy().tc_core, "funding": "carve_out", "leverage": False, "m": pricing.SKEW_MULT, "nu": 1.0,
             "h": catalog.H_DEFAULT, "offset": 0}
-MODELLED = ("Black-Scholes-Merton prices on a surface built from the VIX and SKEW indices. The Methodology page checks "
-            "them against three Cboe indices. Nothing checks puts far out of the money.")
+MODELLED = ("Black-Scholes-Merton prices on a surface built from the VIX and SKEW indices and fitted to S&P 500 ETF option "
+            "quotes of 2008-2025. Puts 25-35% out of the money came out 3% below a second source's quotes over 2010-2023, "
+            "but as much as 20% off in a single year. The Methodology page checks the model against three Cboe indices.")
 
 
 RETRY_S = 30
@@ -158,7 +159,7 @@ class EvalArgs(NamedTuple):
     """One candidate's evaluate_cached arguments besides the core (hashable: the sensitivity sweep's key)."""
 
     params: tuple  # dataclasses.astuple of the (edited) Candidate
-    pricing: tuple  # (m, nu, h, offset_bdays)
+    pricing: tuple  # (m, nu, h, offset_bdays), and sell_lag when it is not 0
     chain_path: str | None  # a file under data/chains, None = model-priced
     cover: float  # overlay coverage, x the core's value (the downside beta by default)
     dd_cap: float
@@ -185,8 +186,7 @@ def coverage(beta_down: float) -> float:
 
 
 def _pricing_kw(t: tuple) -> dict:
-    m, nu, h, offset = t
-    return {"m": m, "nu": nu, "h": h, "offset_bdays": offset}
+    return dict(zip(("m", "nu", "h", "offset_bdays", "sell_lag"), t))
 
 
 @st.cache_data(show_spinner=False, max_entries=128)
@@ -194,7 +194,7 @@ def sleeve_cached(
     core_r: pd.Series, params_tuple: tuple, pricing_args: tuple, chain_path: str | None, beta_down: float
 ) -> tuple[pd.Series, pd.DatetimeIndex]:
     """catalog.build_sleeve of the candidate astuple'd in params_tuple on market() and haven_px(): the core
-    core_r, coverage beta_down (overlays), pricing_args (m, nu, h, offset_bdays), the chain at chain_path."""
+    core_r, coverage beta_down (overlays), pricing_args (EvalArgs.pricing), the chain at chain_path."""
     return catalog.build_sleeve(candidate_from_tuple(params_tuple), market(), haven_px(), core_r, beta_down,
                                 pricing_kw=_pricing_kw(pricing_args), chain=chain_cached(chain_path))
 
@@ -297,7 +297,7 @@ def settings_sidebar(optional: bool = False) -> dict | None:
     with sb.expander("Option pricing"):
         m = st.number_input("Skew multiplier (m)", 0.0, 3.0, float(DEFAULTS["m"]), 0.05, key="set_m", **KEEP,
                             help="Scales how much more a put costs the further it is out of the money. 0 = no wing "
-                                 "premium, 1 = as the Cboe SKEW index implies.")
+                                 "premium, 1 = as S&P 500 ETF puts were quoted in 2008-2025.")
         nu = st.number_input("Volatility multiplier (nu)", 0.5, 2.0, float(DEFAULTS["nu"]), 0.05, key="set_nu", **KEEP,
                              help="Scales every implied volatility. Below 1, all options are cheaper than the VIX "
                                   "implies.")
@@ -309,9 +309,9 @@ def settings_sidebar(optional: bool = False) -> dict | None:
     with st.spinner("Checking the option model..."):
         try:  # the replicas fill on Cboe's convention (mid + FILL_ADD through 2015), h = 0: h is the strategies' spread
             v = validation_cached(float(m), float(nu), 0.0)
-            sb.markdown(f"Option model: {':green[**PASS**]' if v['passed'].all() else ':red[**FAIL**]'}",
-                        help="The model rebuilds three Cboe option indices and is compared with the real ones on dates "
-                             "it was not fitted on: "
+            sb.markdown(f"Option model: {passes(v['passed'])}",
+                        help="The model rebuilds three Cboe option indices, which it was not fitted to, and is compared "
+                             "with the real ones: "
                              + ", ".join(f"{k} {'passes' if ok else 'fails'}" for k, ok in v["passed"].items())
                              + f". Correlation {v['corr'].min():.2f} or better; growth {v['dcagr'].min() * 100:+.1f} to "
                              f"{v['dcagr'].max() * 100:+.1f} points a year against the real index. Details on the "
@@ -403,6 +403,11 @@ def signed(x: float, fmt: str = "+.2%") -> str:
     """x as markdown in the colour of its sign, green up and red down; plain when it prints as zero."""
     text = f"{x:{fmt}}"
     return f":{'green' if x > 0 else 'red'}[{text}]" if text.strip("+-0.%") else text
+
+
+def passes(ok: pd.Series) -> str:
+    """How many of the option model's checks pass, as markdown: green when all do, red when none does."""
+    return f":{'green' if ok.all() else 'orange' if ok.any() else 'red'}[{ok.sum()} of {len(ok)} pass]"
 
 
 def quote_line(name: str, facts: dict[str, str], about: str | None = None) -> None:

@@ -5,7 +5,7 @@ Pure numpy/scipy/pandas, no I/O. Every function except `strike_for_delta` (scala
 pandas Series; pandas inputs are used positionally (np.asarray), never index-aligned, and the
 result is an ndarray. NaN inputs give NaN outputs, except: bs_price / bs_delta return intrinsic
 (delta 0 / +-1) when T <= 0 or sigma <= 0 even if r, q or the other of T / sigma is NaN;
-smile_vol at T <= 0 returns nu vs (flat) whatever S, K, r and q are; var_swap_vol skips NaN pillars.
+smile_vol at T <= 0 returns nu sigma0 (flat) whatever S, K, r and q are; var_swap_vol skips NaN pillars.
 The smile knobs m, beta and nu are finite scalars, beta >= 0, nu > 0 (skew_slope raises ValueError on any
 other beta, smile_vol on any other nu), and z_cap is a scalar in [0, inf] (default inf: the put wing stays
 linear out to Lee's bound).
@@ -23,11 +23,16 @@ from scipy.optimize import brentq
 from scipy.special import erfcx, ndtr
 from scipy.stats import norm
 
-SLOPE_REF: float = 0.263  # observed SPX smile slope: IV/vs = 0.968 + 0.263 z (docs/research/gap-3-q9 A, 2026-10-08)
-GAMMA_REF: float = 4.919  # gamma = (SKEW - 100)/10 on that day, SKEW 149.19
-SKEW_BETA: float = 0.5  # slope elasticity to gamma: 0 = constant wing, 1 = proportional (Gram-Charlier); ASSUMPTION
-SKEW_MULT: float = 1.0  # pure scale on the anchored slope (skew_slope); not fitted: at m 1 the Cboe PPUT replica
-# fails dCAGR out of sample (figures/validation_table.md)
+# The smile, fitted to 1.5 million quotes of S&P 500 ETF (SPY) options on 902 days of 2008-2025 (every fifth day; log-price
+# loss, each year, tenor and depth weighing the same): IV / vs = max(1 / sqrt(1 + SMILE_LEVEL gamma) + c z_vs, SMILE_FLOOR),
+# gamma = (SKEW - 100) / 10, z_vs = -ln(K/F) / (vs sqrt T). Fitted on 2008-16 it prices 2017-25 with a root-mean-square
+# log error of 0.28, the other way round 0.25, as well as a fit on the same years
+SLOPE_REF: float = 0.30  # put-wing slope c at gamma = GAMMA_REF
+GAMMA_REF: float = 4.919  # SKEW 149.19
+SKEW_BETA: float = 0.25  # slope elasticity to gamma: 0 = constant wing, 1 = proportional (Gram-Charlier)
+SKEW_MULT: float = 1.0  # pure scale on the slope (skew_slope): the sensitivity knob
+SMILE_LEVEL: float = 0.145  # how far the at-the-money vol sits below vs as SKEW rises: vs also holds the wing's variance
+SMILE_FLOOR: float = 0.67  # the call wing goes flat at this share of vs
 HALF_SPREAD_MIN: float = 0.05  # SPX index points (the minimum tick)
 PILLARS_DAYS = (9, 30, 93, 184, 365)  # VIX9D, VIX, VIX3M, VIX6M, VIX1Y (Cboe's target tenors)
 Z_CAP: float = np.inf  # standardized moneyness past which the put wing goes flat: never, by default
@@ -115,70 +120,30 @@ def var_swap_vol(
     return np.select([has_lo & has_hi, has_lo, has_hi], [inside, v_lo, v_hi], np.nan)
 
 
-def skew_slope(skew: ArrayLike, m: float = SKEW_MULT, beta: float = SKEW_BETA) -> np.ndarray:
-    """Put-wing slope per unit of standardized moneyness, anchored to an observed chain and damped in SKEW:
-    c = m SLOPE_REF (gamma / GAMMA_REF)^beta, gamma = max(SKEW - 100, 0)/10; c = 0 at gamma = 0 for every
-    beta >= 0 (no 0^0 = 1), NaN for a NaN SKEW.
+def _gamma(skew: ArrayLike) -> np.ndarray:
+    """max(SKEW - 100, 0) / 10: minus the 30-day risk-neutral skewness (Cboe: SKEW = 100 - 10 S). NaN stays NaN."""
+    return np.maximum(np.asarray(skew, dtype=float) - 100, 0) / 10
 
-    Cboe defines SKEW = 100 - 10 S with S the 30-day risk-neutral skewness, so gamma = -S for negative
-    skew. The first-order Gram-Charlier smile (Backus-Foresi-Wu 2004) has c = gamma/6, which makes the
-    whole smile slope proportional to SKEW; beta = 1 is that rule (with m_old gamma/6 at m = m_old
-    GAMMA_REF / (6 SLOPE_REF)). c is also the slope of IV/vs in z_vs = -ln(K/F)/(vs sqrt T) (smile_vol:
-    IV/vs = nu (sigma0/vs + c z_vs)), so SLOPE_REF = 0.263 is the 2026-10-08 Cboe XSP chain's fit at its
-    SKEW 149.19 (GAMMA_REF 4.919; docs/research/gap-3-q9 A), reproduced exactly there at m = 1.
-    Why damped: under c = 0.3 gamma/6 the 30% OTM ~80-day put was 0.083% of spot at SKEW 149 (the chain:
-    0.104%), 0.044% at SKEW 142 and 0.004% at the 2018-19 median SKEW 126, ~25x below plausible market
-    levels, so the budget presets bought 10-25x a real desk's notional; deep-wing richness in standardized
-    moneyness is empirically far more stable than SKEW. At beta = 0.5 the 1990-2026 average SKEW (~122,
-    gamma ~2.2) gives c ~0.176, the level the realized-payoff test of docs/research/gap-4-q10 found
-    roughly fair, while SKEW 149.19 keeps the chain's slope.
-    ASSUMPTION: one chain cannot estimate the SKEW sensitivity, so beta is a disclosed modelling choice and
-    a sensitivity knob, swept over {0, 0.5, 1} in the case study; m scales the anchored slope (the app's
-    m x {0.5 .. 1.5} sweep). Raises ValueError unless beta is finite and >= 0 (a negative beta cheapens the
-    wing as SKEW rises).
+
+def skew_slope(skew: ArrayLike, m: float = SKEW_MULT, beta: float = SKEW_BETA) -> np.ndarray:
+    """Put-wing slope of IV/vs per unit of standardized moneyness: c = m SLOPE_REF (gamma / GAMMA_REF)^beta, gamma =
+    _gamma(SKEW); c = 0 at gamma = 0 for every beta >= 0 (no 0^0 = 1), NaN for a NaN SKEW.
+
+    The first-order Gram-Charlier smile (Backus-Foresi-Wu 2004) has c = gamma/6, proportional to SKEW (beta 1). Real
+    quotes say otherwise: at a depth of 5 the slope is 0.23 at SKEW 113 and 0.30 at 147 (beta 0.25), in calm markets and in
+    crashes alike. m scales it (the app's m x {0.5 .. 1.5} sweep). Raises ValueError unless beta is finite and >= 0 (a
+    negative beta cheapens the wing as SKEW rises).
     """
     if not (np.isfinite(beta) and beta >= 0):
         raise ValueError(f"beta must be finite and >= 0, got {beta}")
-    g = np.maximum(np.asarray(skew, dtype=float) - 100, 0) / 10
-    # ponytail: one chain anchors SLOPE_REF and beta is assumed; regress chain slopes on SKEW across dates to fit
-    # beta once chains.py holds a panel of chains
+    g = _gamma(skew)
     return m * SLOPE_REF * np.where(g > 0, (g / GAMMA_REF) ** beta, g)  # NaN > 0 is False: NaN passes through
 
 
-def smile_factor(c: ArrayLike) -> np.ndarray:
-    """A(c) = 1 + c/sqrt(2 pi) + (5/8) c^2 = E[(1 + c z+ - (c/2) z-)^2] for z ~ N(0, 1).
-
-    (E[z+] = E[z-] = 1/sqrt(2 pi), E[(z+)^2] = E[(z-)^2] = 1/2, z+ z- = 0.) The smile's mean
-    variance without its 0.5 floor (and any put-wing cap); smile_vol normalises with the floor-
-    and cap-aware version below.
-    """
-    c = np.asarray(c, dtype=float)
-    return 1 + c / np.sqrt(2 * np.pi) + 5 / 8 * c**2
-
-
-def _floored_smile_factor(c: ArrayLike, z_cap: ArrayLike) -> np.ndarray:
-    """A_f(c, b) = E[max(1 + c min(z+, b) - (c/2) z-, 0.5)^2] for z ~ N(0, 1), b = z_cap in [0, inf].
-
-    Split the integral at a = -1/c, 0 and b. With the truncated-normal moments
-    int_l^u phi = Phi(u) - Phi(l), int_l^u z phi = phi(l) - phi(u),
-    int_l^u z^2 phi = Phi(u) - Phi(l) + l phi(l) - u phi(u), A_f = A(c) + floor + cap, where
-    - floor (z < a): 0.25 replaces (1 + c z/2)^2, so
-      floor = 0.25 Phi(a) - [Phi(a) - c phi(a) + (c^2/4)(Phi(a) - a phi(a))], 0 at c = 0;
-    - cap (z > b): (1 + c b)^2 replaces (1 + c z)^2, so with Q = 1 - Phi(b),
-      cap = (1 + c b)^2 Q - [Q + 2c phi(b) + c^2 (Q + b phi(b))]
-          = 2c (b Q - phi(b)) + c^2 ((b^2 - 1) Q - b phi(b))  (< 0: the cap removes variance),
-      and cap = 0 at b = inf (no flat wing: A_f = A(c) + floor).
-    A_f(0, b) = 1. The pieces do not overlap because a < 0 <= b.
-    """
-    # ndtr and an explicit phi, not scipy.stats.norm: smile_vol calls this 7 times per call (_slope_cap)
-    c = np.asarray(c, dtype=float)
-    with np.errstate(all="ignore"):  # inf * 0 = NaN at b = inf (b Q) and c = 0 (a = -inf), dropped by the wheres
-        tail, pdf_b = ndtr(-z_cap), np.exp(-np.square(z_cap) / 2) / np.sqrt(2 * np.pi)
-        cap = np.where(np.isinf(z_cap), 0.0, 2 * c * (z_cap * tail - pdf_b) + c**2 * ((z_cap**2 - 1) * tail - z_cap * pdf_b))
-        a = -1 / c
-        cdf_a, pdf_a = ndtr(a), np.exp(-a * a / 2) / np.sqrt(2 * np.pi)
-        lost = cdf_a - c * pdf_a + c**2 / 4 * (cdf_a - a * pdf_a)
-        return smile_factor(c) + np.where(c > 0, 0.25 * cdf_a - lost, 0.0) + cap
+def atm_vol(vs: ArrayLike, skew: ArrayLike) -> np.ndarray:
+    """sigma0, the at-the-money-forward vol under the variance-swap vol vs: vs / sqrt(1 + SMILE_LEVEL gamma). The
+    variance swap also pays for the wing, so the steeper the smile, the lower its middle: 0.92 vs at SKEW 113, 0.77 at 147."""
+    return np.asarray(vs, dtype=float) / np.sqrt(1 + SMILE_LEVEL * _gamma(skew))
 
 
 def _mills(x: ArrayLike) -> np.ndarray:
@@ -226,28 +191,13 @@ def _c_max(nu: ArrayLike, s: ArrayLike) -> np.ndarray:
     return np.interp(np.cbrt(nu * np.asarray(s, dtype=float)), _SLOPE_U, _SLOPE_A) / nu
 
 
-def _slope_cap(T: ArrayLike, vs: ArrayLike, nu: float, z_cap: float) -> np.ndarray:
-    """The put-wing slope cap smile_vol applies at tenor T and variance-swap vol vs: the fixed point
-    c* = g(c*), g(c) = c_max(nu, sigma0(c) sqrt T), sigma0(c) = vs / sqrt(A_f(c, z_cap)), and at most
-    (1 - 1e-6)^2 / (2 nu^2 vs sqrt T), which keeps Lee's far root real in smile_vol wherever
-    A_f >= 1 (sigma0 <= vs): z_cap = inf or z_cap >~ 0.5.
-
-    There sigma0 falls as c rises and c_max rises with s, so g falls and has one fixed point; iterating
-    from c = 0 alternates around it (|g'| < 0.4) and an even number of steps ends at or below it,
-    where c <= g(c), i.e. safe at its own sigma0. With a smaller finite z_cap A_f < 1 and sigma0
-    rises with c, so g rises and the iterates climb from 0 toward c*, each below it: safe as well.
-    Six steps land within 4e-8 of c* at vs 0.15, 30 d and 4e-6 (relative) at 1 y (z_cap = inf).
-    Any slope below c* is then safe too, so the Lee cap keeps puts
-    monotone; neither cap depends on SKEW, so prices stay non-decreasing in SKEW where one binds.
-    The Lee cap binds only where nu vs sqrt T >~ 0.42-0.47 (at 1 y: from vs 0.45 at nu 1, 0.34 at
-    nu 1.3). 0 at T <= 0.
-    """
-    s = np.asarray(vs, dtype=float) * np.sqrt(np.maximum(T, 0.0))
-    c = np.zeros_like(s)
-    for _ in range(6):
-        c = _c_max(nu, s / np.sqrt(_floored_smile_factor(c, z_cap)))
-    with np.errstate(divide="ignore"):  # s = 0: no Lee cap (c is 0 there anyway)
-        return np.minimum(c, _LEE**2 / (2 * nu**2 * s))
+def _slope_cap(T: ArrayLike, s0: ArrayLike, nu: float) -> np.ndarray:
+    """The put-wing slope cap smile_vol applies at tenor T and at-the-money vol s0: c_max(nu, s0 sqrt T), which keeps puts
+    from falling as K rises, and at most (1 - 1e-6)^2 / (2 nu^2 s0 sqrt T), which keeps Lee's far root real in smile_vol.
+    It rises with T until the Lee cap binds (nu s0 sqrt T >~ 0.4), then falls. 0 at T <= 0."""
+    s = np.asarray(s0, dtype=float) * np.sqrt(np.maximum(T, 0.0))
+    with np.errstate(divide="ignore"):  # s = 0: no Lee cap (c_max is 0 there anyway)
+        return np.minimum(_c_max(nu, s), _LEE**2 / (2 * nu**2 * s))
 
 
 def smile_vol(
@@ -266,67 +216,47 @@ def smile_vol(
 ) -> np.ndarray:
     """Implied vol (decimal) at strike K and tenor T, given the variance-swap vol vs (decimal).
 
-    F = S e^{(r-q)T}, k = ln(K/F), z = -k/(sigma0 sqrt T) (z > 0 for OTM puts),
-    sigma = nu sigma0 max(1 + c min(z+, z_cap) - (c/2) z-, 0.5), clipped on the far put wing to
-    Lee's bound (below). nu > 0 is the vol-risk-premium knob (1 = price at the variance-swap level);
-    z_cap in [0, inf] defaults to Z_CAP = inf (a linear put wing); a finite z_cap flattens the wing
-    past z_cap (a sensitivity knob). T <= 0 gives nu vs (the slope cap is 0 there; bs_price ignores
-    the vol anyway); a NaN T gives NaN.
+    F = S e^{(r-q)T}, k = ln(K/F), sigma0 = atm_vol(vs, skew), z = -k/(sigma0 sqrt T) (z > 0 for OTM puts),
+    sigma = nu max(sigma0 (1 + c min(z, z_cap)), min(SMILE_FLOOR vs, sigma0)), clipped on the far put wing to Lee's bound
+    (below): one straight line from the call wing's floor (never above the at-the-money vol, which SKEW above 184 would
+    otherwise do) through the money out to the deepest put. In units of vs the line is
+    IV/vs = sigma0/vs + c z_vs with the same c. nu > 0 is the vol-risk-premium knob (1 = the market's level); z_cap in
+    [0, inf] defaults to Z_CAP = inf; a finite z_cap flattens the put wing past it, which the quotes do not show out to
+    z ~ 11 (a sensitivity knob). T <= 0 gives nu sigma0 (bs_price ignores the vol there); a NaN T gives NaN.
 
-    Slope: c = min(skew_slope(skew, m, beta), _slope_cap(T, vs, nu, z_cap)): the monotonicity cap
-    c_max(nu, s) of _max_slope at s = sigma0 sqrt T (a fixed point, as sigma0 depends on c) and
-    Lee's root cap, so puts never fall as K rises. The cap tightens as T -> 0, so a far-OTM put at
-    fixed K/F still decays to 0 at expiry; where it binds the whole smile flattens (ATM and call wing
-    too), and nu moves the slope as well as the level.
-    DEVIATION from the brief (c_max(nu, s) with s = sigma0 sqrt T as given): sigma0 depends on c,
-    so the cap is the fixed point above; it does not depend on SKEW (prices stay monotone in SKEW).
-
-    sigma0 = vs / sqrt(A_f(c, z_cap)), A_f the floor- (and cap-) aware smile factor
-    (_floored_smile_factor), so E_N[sigma(z)^2] = (nu vs)^2 exactly wherever Lee's bound is slack.
+    Slope: c = min(skew_slope(skew, m, beta), _slope_cap(T, sigma0, nu)): the monotonicity cap c_max(nu, s) of _max_slope at
+    s = sigma0 sqrt T and Lee's root cap, so puts never fall as K rises. The cap tightens as T -> 0, so a far-OTM put
+    at fixed K/F still decays to 0 at expiry. It does not steepen with SKEW, but sigma0 falls as SKEW rises, so a put's price
+    can fall with SKEW where the cap binds and near the money.
 
     Lee's bound: sigma^2 T <= 2 |k| in the far wing (Lee 2004, the moment formula). The linear total
     vol nu (s + c |k|) meets (1 - 1e-6) sqrt(2 |k|) at the roots in sqrt|k| of
     nu c x^2 - (1 - 1e-6) sqrt2 x + nu s = 0, and sigma is clipped to (1 - 1e-6) sqrt(2 |k| / T) past
-    the far root only; _slope_cap keeps that root real for z_cap = inf (or >~ 0.5). Below that a
-    finite z_cap can leave it NaN and no clip applies, which is harmless: the wing is flat past
-    z_cap. Far from binding at z <= 12 for ordinary inputs, it guards the extreme tail, where d2 ~ 0
-    and a put is worth about half its discounted strike. No call-side clip: the call wing is at most
-    nu sigma0, so sigma^2 T <= (nu s)^2 <= 2 k for every k >= (nu s)^2 / 2.
-    DEVIATION from the brief (sigma <= sqrt(2 |k| / T) for every k < 0, and symmetrically for calls):
-    that bound goes to 0 at the money, where the linear wing sits above it, so a literal clip would
-    zero the ATM vol; Lee's formula is a statement about |k| -> inf, so only the far crossing is used.
+    the far root only; _slope_cap keeps that root real. Far from binding at z <= 12 for ordinary inputs, it guards the
+    extreme tail, where d2 ~ 0 and a put is worth about half its discounted strike. No call-side clip: the call wing is
+    at most nu sigma0, so sigma^2 T <= (nu s)^2 <= 2 k for every k >= (nu s)^2 / 2. Only the far crossing is used: the bound
+    goes to 0 at the money, where a literal clip would zero the vol.
 
-    Consequences: (1) d sigma / d ln K = -nu c / sqrt(T) on the put wing (0 past a finite z_cap)
-    and -nu c / (2 sqrt T) for K > F (until the floor), so at fixed K/F the wing IV falls with tenor
-    in contango unless the forward variance between the tenors is steep, as on the Cboe delayed XSP
-    chain at the 2026-10-08 close (IV/vs = 0.968 + 0.263 z out to z ~ 12, R^2 0.998);
-    (2) ASSUMPTION: the call wing has half the put slope (checked later by the CLL replication's
-    short calls); (3) put prices never fall as K rises (vertical spreads are arbitrage-free), on
-    Lee's segment too (there d2 ~ 0 and R(0) > nu c).
-    LIMIT: the SKEW sensitivity of the slope is an assumption (skew_slope: anchored to one chain, damped by
-    beta = SKEW_BETA 0.5); beta in {0, 0.5, 1} is a sensitivity knob the case study must sweep.
+    Consequences: (1) d sigma / d ln K = -nu c / sqrt(T) down to the floor (0 past a finite z_cap), so at fixed K/F the
+    wing IV falls with tenor in contango unless the forward variance between the tenors is steep; (2) put prices never
+    fall as K rises (vertical spreads are arbitrage-free), on Lee's segment too (there d2 ~ 0 and R(0) > nu c), and on the
+    call side, where d2 <= -nu s/2 because nu^2 c s < 2.
     LIMIT: convexity (no butterfly arbitrage) is not enforced. The deep linear wing has negative
     density once c z is large (test_deep_linear_wing_breaks_convexity pins a case), and dP/dK drops
     where |d sigma / dK| jumps up as K rises: at Lee's far root and at a finite z_cap.
     """
-    # ponytail: linear-in-z smile (one slope parameter, linear wings, 0.5 floor);
-    # fit SVI per date when real option data is present (chains adapter, slice 9).
-    # ponytail: one put-wing slope out to Lee's bound (the 2026-10-08 chain was linear in z to z ~ 12), so the
-    # deep wing breaks convexity (LIMIT above); a Durrleman check, or a second, flatter far-wing slope, once
-    # real chains show the wing bending or far-tail butterflies get priced
-    # ponytail: slope capped at c*, so SKEW spikes stop steepening the wing (most at short tenors); same upgrade
-    # ponytail: one slope cap for every z_cap (conservative at a finite z_cap: tighter than the capped wing's own
-    # c_max(nu, z_cap), 0.650 at nu 1, z_cap 3, at short tenors); take the max of the two if the z_cap sweep
-    # needs to isolate wing shape
+    # ponytail: one line and a floor, four numbers for every day; a fit per date (SVI) when the app prices off a live chain
+    # ponytail: the slope is 10-20% too steep with VIX above 40 (0.19-0.24 in the quotes), so far puts are a little dear and
+    # near ones a little cheap in a crash; let c fall with vs if crash marks ever decide a result
     if not (np.isfinite(nu) and nu > 0):
         raise ValueError(f"nu must be finite and > 0, got {nu}")
     S, K, T, vs, r, q = (np.asarray(x, dtype=float) for x in (S, K, T, vs, r, q))
-    c = np.minimum(skew_slope(skew, m, beta), _slope_cap(T, vs, nu, z_cap))
-    s0 = vs / np.sqrt(_floored_smile_factor(c, z_cap))
+    s0 = atm_vol(vs, skew)
+    c = np.minimum(skew_slope(skew, m, beta), _slope_cap(T, s0, nu))
     with np.errstate(all="ignore"):  # a NaN T or vs fails both tests and stays NaN; T <= 0 has c = 0, no clip
         k = np.log(K / (S * np.exp((r - q) * T)))
         z = np.where((T <= 0) | (s0 <= 0), 0.0, -k / (s0 * np.sqrt(T)))
-        sigma = nu * s0 * np.maximum(1 + c * np.minimum(np.maximum(z, 0), z_cap) - c / 2 * np.maximum(-z, 0), 0.5)
+        sigma = nu * np.maximum(s0 * (1 + c * np.minimum(z, z_cap)), np.minimum(SMILE_FLOOR * vs, s0))
         far = (_LEE * np.sqrt(2) + np.sqrt(2 * _LEE**2 - 4 * nu**2 * c * s0 * np.sqrt(T))) / (2 * nu * c)  # inf at c = 0
         return np.where(-k > far**2, np.minimum(sigma, _LEE * np.sqrt(-2 * k / T)), sigma)
 
