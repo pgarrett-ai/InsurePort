@@ -1,7 +1,9 @@
 """Tests for insureport.sleeves: third Fridays and the roll calendar (Good Friday snap, offsets,
 quarterly rolls, months without data, data ending before the roll; month-start rolls keeping
 third-Friday expiries), the option sleeve in premium mode (the anchored budget: a share of the NAV
-at the last anchor, capped at the cash; the anchor-row harvest selling every leg into cash; a carry
+at the last anchor, capped at the cash; the anchor-row harvest selling every leg into cash; the month's
+purchase split into weekly ones, each on its own calendar; a put sold in fifths on the way to its strike, on
+the day or late, its money in the underlying until the next reset; a carry
 series replacing the T-bill accrual; full budget wiped out and refilled each roll, the output
 columns, the spread cost on the day after the open, coverage, half budget halving the NAV over 50
 rolls with no spurious wipe-out, a crash paying intrinsic at expiry, a Good Friday expiry settling
@@ -144,6 +146,118 @@ def test_harvest_sells_every_leg_into_cash_at_an_anchor():
     assert (df["premium_paid"] * nav)["2019-04-19"] == pytest.approx(0.2 * nav[t], rel=1e-12)  # 0.2 x the cash
     held = sleeves.option_sleeve(mkt, replace(spec, harvest_at_anchor=False), anchors=pd.DatetimeIndex([t]))
     assert not held.at[t, "event"] and all(g["closed_on"] != t for g in held.attrs["legs"])  # no harvest: kept
+
+
+def test_weekly_buys_earn_the_mean_of_the_four_buying_days():
+    # one purchase a month makes the result hang on which day it falls. Split in four, five trading days apart, each year's
+    # growth is the mean of the four one-day programmes' (same budget, everything sold and reset at year-end)
+    rng = np.random.default_rng(1)
+    mkt = _panel(periods=600)
+    mkt["spx"] = mkt["spxtr"] = S0 * np.exp(np.cumsum(rng.normal(0, 0.012, len(mkt))))
+    ends = pd.DatetimeIndex(["2019-12-31", "2020-12-31"])
+    spec = OptionSpec((Leg("P", otm=0.10, tenor_months=2, hold_months=2),), premium_frac=0.06, budget_base="anchor",
+                      roll_when="month_start", harvest_at_anchor=True)
+
+    def growth(spec: OptionSpec, offset: int = 0) -> np.ndarray:
+        nav = _nav(sleeves.option_sleeve(mkt, spec, offset_bdays=offset, anchors=ends))
+        return np.diff(np.log(nav[[mkt.index[0], *ends]]))
+
+    one = [np.exp(growth(spec, k)) for k in (0, 5, 10, 15)]
+    assert np.ptp(one, axis=0).max() > 0.1  # the day matters: over 10 points of the sleeve in one of the years
+    weekly = sleeves.option_sleeve(mkt, replace(spec, buys_per_month=4), anchors=ends)
+    np.testing.assert_allclose(np.exp(growth(replace(spec, buys_per_month=4))), np.mean(one, axis=0), rtol=1e-12)
+    # each purchase keeps the tenor and the holding period of its own day
+    first = [g for g in weekly.attrs["legs"] if g["open_date"] < pd.Timestamp("2019-02-01")]
+    assert (mkt.index.get_indexer([g["open_date"] for g in first]) == [0, 5, 10, 15]).all()
+    rolls = [sleeves.roll_dates(mkt.index, offset_bdays=k, when="month_start")[2] for k in (0, 5, 10, 15)]
+    assert [g["closed_on"] for g in first] == rolls
+
+
+def test_weekly_overlay_builds_a_full_hedge_in_quarters():
+    mkt = _panel(periods=120)
+    df = sleeves.option_sleeve(mkt, OptionSpec((Leg("P", otm=0.05),), mode="overlay", coverage=0.8, buys_per_month=4))
+    ev = np.flatnonzero(df["event"])
+    np.testing.assert_allclose(df["coverage"].iloc[ev[:4]], [0.2, 0.4, 0.6, 0.8], rtol=0.02)
+    assert df["coverage"].iloc[ev[4:-4]].between(0.78, 0.82).all()  # each week's quarter replaces the month-old one
+
+
+def test_monetized_weekly_buys_keep_their_own_calendar():
+    # a 40% fall pays every tranche at once; the re-opened puts keep their own roll days and spend one month's budget
+    mkt = _panel(periods=120)
+    t = mkt.index[45]
+    mkt.loc[mkt.index >= t, ["spx", "spxtr"]] = 0.6 * S0
+    spec = OptionSpec((Leg("P", otm=0.25),), premium_frac=0.2, budget_base="anchor", monetize_mult=5.0, buys_per_month=4)
+    legs = sleeves.option_sleeve(mkt, spec, anchors=mkt.index[:1]).attrs["legs"]
+    sold = [g for g in legs if g["close_reason"] == "monetize"]
+    again = [g for g in legs if g["open_date"] == t]
+    assert len(sold) == len(again) == 4 and {g["closed_on"] for g in sold} == {t}
+    assert sorted(g["close_date"] for g in again) == sorted(g["close_date"] for g in sold)
+    assert sum(g["n"] * g["unit_cost"] for g in again) == pytest.approx(0.2, rel=1e-9)
+
+
+# a 30% OTM put bought on the month's first day and sold in slices from half-way to its strike
+SLICED = OptionSpec((Leg("P", otm=0.30, tenor_months=2, hold_months=2),), premium_frac=0.06, budget_base="anchor",
+                    roll_when="month_start", harvest_at_anchor=True, sell_from=0.5)
+
+
+def _slide(periods: int, daily: float = 0.98) -> pd.DataFrame:
+    """_panel whose index falls by the same share every day from the first row."""
+    mkt = _panel(periods=periods)
+    mkt["spx"] = mkt["spxtr"] = S0 * daily ** np.arange(periods)
+    return mkt
+
+
+@pytest.mark.parametrize("lag", [0, 1])
+def test_slices_sell_a_fifth_at_each_level_and_buy_the_portfolio(lag):
+    # one purchase, a 2%-a-day slide: a fifth goes at the bid at the first close at or below each of five levels, 15%,
+    # 18.75%, 22.5%, 26.25% and 30% under the purchase day (or a day late), and the money buys the underlying at that close
+    mkt = _slide(22)
+    df = sleeves.option_sleeve(mkt, SLICED, anchors=mkt.index[:1], sell_lag=lag)
+    S = mkt["spx"]
+    days = [S.index[np.argmax((S <= S0 * (1 - 0.30 * d)).to_numpy()) + lag] for d in (0.5, 0.625, 0.75, 0.875, 1.0)]
+    (g,) = df.attrs["legs"]
+    n = 0.06 / _quote(g, S.index[0])[2]
+    stock = 0.94 + sum(n / 5 * _quote(g, t, S[t])[1] * S / S[t] * (S.index >= t) for t in days)
+    left = 1 - sum((S.index >= t) / 5 for t in days)
+    want = stock + n * left * np.array([_quote(g, t, S[t])[0] for t in S.index])
+    np.testing.assert_allclose(_nav(df).iloc[1:], want.iloc[1:], rtol=1e-12)
+    assert (g["sold_early"], g["closed_on"], g["close_reason"]) == (pytest.approx(1.0), days[-1], "slices")
+    # a slice is no reset: the portfolio must not shrink the puts still held
+    assert df.index[df["event"]].tolist() == [S.index[0]]
+    assert np.isclose(df["coverage"].to_numpy(), (n * left * S / _nav(df)).to_numpy())[1:].all()
+
+
+def test_slices_leave_the_rest_for_the_scheduled_sale():
+    # the slide stops 20% down: the levels at 15% and 18.75% sold two fifths, a bounce sells nothing more
+    mkt = _slide(60)
+    mkt.loc[mkt.index[11]:, ["spx", "spxtr"]] = 0.80 * S0
+    mkt.loc[mkt.index[15]:, ["spx", "spxtr"]] = 0.95 * S0
+    g = sleeves.option_sleeve(mkt, SLICED, anchors=mkt.index[:1]).attrs["legs"][0]
+    assert (g["sold_early"], g["close_reason"]) == (pytest.approx(0.4), "roll")
+    assert g["closed_on"] == pd.Timestamp("2019-03-01")
+
+
+def test_slice_money_goes_back_to_cash_at_the_reset():
+    # everything is sold in the slide and nothing is bought after it; from the reset on a rally moves the sleeve no more
+    mkt = _slide(22)
+    end = mkt.index[19]
+    mkt.loc[mkt.index[20]:, ["spx", "spxtr"]] = S0
+    df = sleeves.option_sleeve(mkt, SLICED, anchors=pd.DatetimeIndex([mkt.index[0], end]))
+    assert df.at[mkt.index[19], "ret"] < 0 and df["event"][end]  # still stock on the day itself
+    np.testing.assert_allclose(df["ret"].iloc[20:], 0.0, atol=1e-15)
+
+
+def test_every_weekly_purchase_has_its_own_levels_and_overlays_buy_stock_with_the_slices():
+    mkt = _slide(40, 0.985)
+    legs = sleeves.option_sleeve(mkt, replace(SLICED, buys_per_month=4), anchors=mkt.index[:1]).attrs["legs"]
+    first = [g for g in legs if g["open_date"] < mkt.index[20]]
+    at = mkt.index.get_indexer([g["closed_on"] for g in first]) - mkt.index.get_indexer([g["open_date"] for g in first])
+    assert len(first) == 4 and set(at) == {24}  # 0.985 ** 24 is the first close 30% under the purchase day
+    # overlay: the fifths become stock, so the hedge shrinks by a fifth of its size at each level
+    ov = sleeves.option_sleeve(_slide(16, 0.99), OptionSpec((Leg("P", otm=0.10, tenor_months=2, hold_months=2),),
+                                                         mode="overlay", roll_when="month_start", sell_from=0.5))
+    n = ov["coverage"] * _nav(ov) / _slide(16, 0.99)["spx"]
+    np.testing.assert_allclose((n / n.iloc[0]).round(6).unique(), [1.0, 0.8, 0.6, 0.4, 0.2, 0.0], atol=1e-6)
 
 
 def test_carry_replaces_the_t_bill_accrual():
@@ -509,7 +623,7 @@ def test_expiry_week_payoff_is_lost_to_return_rounding():
     assert g["closed_on"] == pd.Timestamp("2019-02-15") and g["n"] * (0.75 - 0.7) * S0 > 1000  # settled > 1000x
     assert _nav(df)["2019-02-15"] == 0.0
     # the linear wing (z_cap inf) keeps the mark alive into expiry (-94% on 02-13), so the payoff lands: ~4000x.
-    # m 0.5 is c ~0.10 at the panel's SKEW 130 on the anchored slope (0.25 under the old c = m gamma / 6)
+    # m 0.5 is c ~0.13 at the panel's SKEW 130
     nav = _nav(sleeves.option_sleeve(mkt, OptionSpec((PUT25,)), m=0.5))
     assert nav["2019-02-13"] > 0 and nav["2019-02-15"] > 100
 
@@ -591,6 +705,15 @@ def test_smile_knob_reaches_quotes_and_delta_strikes(kw):
         OptionSpec((Leg("P", otm=0.05, strike_rule="floor", grid=0.0),)),
         OptionSpec((Leg("P", otm=0.05, ref="noon"),)),
         OptionSpec((PUT25,), settle="pm"),
+        OptionSpec((PUT25,), buys_per_month=0),
+        OptionSpec((PUT25,), buys_per_month=22),
+        OptionSpec((PUT25,), buys_per_month=4),  # a budget of cash: each purchase would spend a share of what is left
+        OptionSpec((PUT25,), sell_from=0.0),
+        OptionSpec((PUT25,), sell_from=1.2),
+        OptionSpec((PUT25,), sell_from=0.5, monetize_mult=5.0),  # two selling rules
+        OptionSpec((PUT25, Leg("P", otm=0.35, qty=-0.5)), sell_from=0.5),  # would leave the sold put uncovered
+        OptionSpec((PUT25, Leg("C", otm=0.10)), sell_from=0.5),
+        OptionSpec((Leg("P", otm=0.0),), sell_from=0.5),  # no way to go to the strike
     ],
 )
 def test_invalid_spec_raises(spec):
@@ -664,12 +787,13 @@ def test_universa_sleeve_builds_fast():
          "rf": 0.03, "q": 0.02},
         index=pd.bdate_range("1990-01-02", periods=n),
     )
-    # monetize at 1.5x, which this calm panel reaches
-    spec = OptionSpec((Leg("P", otm=0.25, tenor_months=2, hold_months=1),), monetize_mult=1.5)
+    # weekly buys, as the preset; monetize at 1.5x, which this calm panel reaches
+    spec = OptionSpec((Leg("P", otm=0.25, tenor_months=2, hold_months=1),), budget_base="anchor", monetize_mult=1.5,
+                      buys_per_month=4)
     t0 = time.perf_counter()
     df = sleeves.option_sleeve(mkt, spec)
     took = time.perf_counter() - t0
     print(f"Universa-like sleeve on {n} days: {took:.2f} s, {df['event'].sum()} events")
     assert took < 5  # target < 2 s; slack for slow machines
-    assert df["event"].sum() > len(sleeves.roll_dates(mkt.index))  # some monetizations were timed too
+    assert any(g["close_reason"] == "monetize" for g in df.attrs["legs"])  # some were timed too
     assert np.isfinite(df["ret"]).all() and (df["ret"] >= -1).all()

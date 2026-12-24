@@ -30,6 +30,8 @@ from insureport.portfolio import cash_returns
 
 WIPED_OUT = 1e-12  # a sleeve left with this fraction of its NAV at the previous event restarts from unit capital
 _VOLS = ("vix9d", "vix", "vix3m", "vix6m", "vix1y")  # pricing.var_swap_vol pillars, in order
+MONTH_DAYS = 21  # trading days in a month: the span buys_per_month purchases are spread over
+SLICES = 5  # sell_from: the equal sales a put is sold in on its way to the strike
 
 
 @dataclass(frozen=True)
@@ -74,6 +76,14 @@ class OptionSpec:
     leg pays intrinsic against, on its expiry trading day: "close" (PM settlement), or "open" (spx_open,
     the proxy for Cboe's AM Special Opening Quotation). harvest_at_anchor: sell every held leg into cash
     at the close of each anchor row (the portfolio rebalance), so the anchor budget base is all T-bills.
+    buys_per_month: split every roll into this many equal purchases, MONTH_DAYS // buys_per_month trading days
+    apart, each with the tenor, holding period and share (premium_frac or coverage over buys_per_month) of its own day,
+    so the result does not hang on which day of the month the one purchase falls. Not with a budget of cash
+    (budget_base "cash"): each purchase would spend a share of what the one before it left.
+    sell_from: sell each bought put in SLICES equal parts as the index falls towards its strike, a part at the first
+    close at or below each of SLICES evenly spaced levels, from this share of the way (purchase-day S to K) to the
+    strike itself. The money buys the underlying until the next portfolio reset. None = no early sale. Not with
+    monetize_mult, sold options or calls.
     """
 
     legs: tuple[Leg, ...]
@@ -86,6 +96,8 @@ class OptionSpec:
     budget_base: str = "cash"
     roll_when: str = "third_friday"
     harvest_at_anchor: bool = False
+    buys_per_month: int = 1
+    sell_from: float | None = None
 
 
 def third_friday(year: int, month: int) -> pd.Timestamp:
@@ -123,6 +135,12 @@ def roll_dates(
     return idx[pos[(pos >= 0) & (pos < len(idx))]]
 
 
+def sliceable(spec: OptionSpec) -> bool:
+    """Whether sell_from can apply: every leg is a bought put below the index (selling one early would leave a sold option
+    uncovered)."""
+    return all(L.cp == "P" and L.qty > 0 and (L.otm is None or L.otm > 0) for L in spec.legs)
+
+
 def _check(spec: OptionSpec) -> None:
     """Raise ValueError on a spec option_sleeve cannot run (app users edit these parameters)."""
     if spec.mode not in ("premium", "overlay"):
@@ -133,8 +151,20 @@ def _check(spec: OptionSpec) -> None:
         raise ValueError(f"coverage must be > 0, got {spec.coverage}")
     if spec.monetize_mult is not None and not spec.monetize_mult > 1:
         raise ValueError(f"take profit (monetize_mult) must be 0 or above 1, got {spec.monetize_mult:g}")
+    if spec.sell_from is not None:
+        if not 0 < spec.sell_from <= 1:
+            raise ValueError(f"selling in slices must start above 0% and by 100% of the way to the strike, got "
+                             f"{spec.sell_from:.0%}")
+        if spec.monetize_mult is not None:
+            raise ValueError("choose one selling rule: take profit, or sell in slices")
+        if not sliceable(spec):
+            raise ValueError("selling in slices is for bought puts below the index, without calls or sold options")
     if not spec.legs or spec.roll_every_months < 1:
         raise ValueError("need at least one leg and roll_every_months >= 1")
+    if not 1 <= spec.buys_per_month <= MONTH_DAYS:
+        raise ValueError(f"buys_per_month must be 1 to {MONTH_DAYS}, got {spec.buys_per_month}")
+    if spec.buys_per_month > 1 and spec.mode == "premium" and spec.budget_base == "cash":
+        raise ValueError("a budget of cash is spent in one purchase a month (budget_base 'anchor' splits)")
     if spec.settle not in ("close", "open"):
         raise ValueError(f"settle must be 'close' or 'open', got {spec.settle!r}")
     if spec.budget_base not in ("cash", "anchor"):  # roll_dates checks roll_when
@@ -242,10 +272,11 @@ def _quotes(
 
 
 def _open_legs(
-    px: dict[str, np.ndarray], opens: list[tuple[int, Leg, int]], offset: int, *, m: float, nu: float, h: float,
+    px: dict[str, np.ndarray], opens: list[tuple[int, Leg, int, int]], first: int, *, m: float, nu: float, h: float,
     z_cap: float, beta: float, chain: pd.DataFrame | None = None,
 ) -> list[dict]:
-    """New legs from (open row, Leg, scheduled close row; len(panel) = past the data).
+    """New legs from (open row, Leg, scheduled close row (len(panel) = past the data), offset: the rows its calendar
+    runs behind roll_dates' own); first = the offset of each month's first purchase (offset_bdays).
 
     Strike from the open row's S_ref (Leg.ref: its close or open) by otm, or pricing.strike_for_delta
     (delta, at S_ref and the last usable vols, skew, r, q), snapped by Leg.strike_rule. Expiry = third
@@ -255,7 +286,9 @@ def _open_legs(
     snap to chains.select_contract(chain, open date, target, K, cp) (source "chain"), target = the
     un-shifted third Friday's trading day (the last row on or before it: a holiday Friday's AM monthly
     is listed on the Thursday; past the data, the day before the Friday), so an offset leg is still the
-    listed monthly. The leg keeps the model's K and expiry (source "model") when nothing is listed, or,
+    listed monthly. For the later purchases of a month (offset > first) it is their own shifted expiry: they are sold
+    after the first one, and the un-shifted monthly could expire before that.
+    The leg keeps the model's K and expiry (source "model") when nothing is listed, or,
     DEVIATION from the brief (its select_contract result taken as is), when the listing found is one
     before the target that settles before the leg's scheduled close (a chain short of far expirations;
     it would sit dead at intrinsic until its roll). Each leg carries its quotes `mid`, `bid`,
@@ -267,7 +300,7 @@ def _open_legs(
     day = px["day"]
     n = len(day)
     legs = []
-    for t, L, close in opens:
+    for t, L, close, offset in opens:
         d = pd.Timestamp(day[min(max(t - offset, 0), n - 1)])
         expiry = third_friday(d.year, d.month + L.tenor_months).to_datetime64().astype("datetime64[D]")
         # the chain's listed monthly: on the Friday's trading day; past the data from the Thursday, the listing
@@ -279,6 +312,7 @@ def _open_legs(
             j = int(np.searchsorted(day, expiry, side="right")) - 1 + offset
             expiry = (day[j] if expiry <= day[-1] and 0 <= j < n
                       else (pd.Timestamp(expiry) + pd.offsets.BDay(offset)).to_datetime64().astype("datetime64[D]"))
+            target = expiry if offset > first else target
         S, row = px["open" if L.ref == "open" else "spx"][t], px["eff"][t]
         if L.otm is not None:
             K = S * (1 - L.otm if L.cp == "P" else 1 + L.otm)
@@ -297,8 +331,8 @@ def _open_legs(
         if e is not None and _settle_row(day, e) >= min(close, _settle_row(day, target)):
             expiry, K, source = e, hit[1], "chain"
         settle = int(_settle_row(px["day"], expiry))
-        legs.append({"leg": L, "open": t, "close": close, "K": float(K), "expiry": expiry, "settle": settle,
-                     "n": 0.0, "closed_on": None, "reason": None, "source": source})
+        legs.append({"leg": L, "open": t, "close": close, "offset": offset, "K": float(K), "expiry": expiry, "settle": settle,
+                     "n": 0.0, "closed_on": None, "reason": None, "source": source, "sales": (), "sold": 0})
     lens = [min(g["close"], n - 1) - g["open"] + 1 for g in legs]
     day = np.concatenate([np.arange(g["open"], g["open"] + k) for g, k in zip(legs, lens)])
     K = np.repeat([g["K"] for g in legs], lens)
@@ -311,6 +345,17 @@ def _open_legs(
         g["mid"], g["bid"], g["ask"], g["fb"] = mid, bid, ask, fb
         g["unit_cost"] = float(ask[0] if g["leg"].qty > 0 else bid[0])
     return legs
+
+
+def _slice_rows(spx: np.ndarray, g: dict, start: float, lag: int) -> list[int]:
+    """The rows on which leg g sells a slice: the first close at or below each of SLICES levels evenly spaced from
+    `start` of the way (its open row's S to its strike) to the strike, `lag` rows later; only those before its close."""
+    S, way = spx[g["open"]], spx[g["open"]] - spx[g["open"] + 1 : g["close"]]
+    if g["K"] >= S:  # a delta strike above the index: no way to go
+        return []
+    hit = np.searchsorted(np.maximum.accumulate(way), np.linspace(start, 1, SLICES) * (S - g["K"]))
+    rows = g["open"] + 1 + hit + lag
+    return rows[rows < min(g["close"], len(spx))].tolist()
 
 
 def _cashed_in(held: list[dict], val: np.ndarray, mult: float) -> np.ndarray:
@@ -337,11 +382,14 @@ def option_sleeve(
     anchors: pd.DatetimeIndex | None = None,
     carry: pd.Series | None = None,
     beta: float = pricing.SKEW_BETA,
+    sell_lag: int = 0,
 ) -> pd.DataFrame:
     """Daily returns of a rolled synthetic-SPX-option sleeve, per unit of sleeve capital.
 
     Calendar: rolls = roll_dates(mkt.index, spec.roll_every_months, offset_bdays, spec.roll_when),
-    dropping any before the first row with usable pricing inputs; leg i opens at rolls whose ordinal is a
+    dropping any before the first row with usable pricing inputs. spec.buys_per_month = b > 1 splits every roll into b
+    purchases of 1/b of its size, MONTH_DAYS // b rows apart, each on a calendar of its own (offset_bdays + j x that gap,
+    as an offset run would have it), so everything below about a roll holds for each. Leg i opens at rolls whose ordinal is a
     multiple of its every_months, expires on the third Friday of (open month + tenor_months) and
     closes ceil(hold_months / roll_every_months) rolls later (_check rejects a close after expiry).
     DEVIATION from the brief ("the event in month M + hold_months"): the same roll whenever every
@@ -389,6 +437,11 @@ def option_sleeve(
     every held leg is checked, on a roll the legs held over it. DEVIATION from the brief: a
     net-credit package (cost <= 0, e.g. a collar) is checked against its long legs' cost, since
     the brief's rule would fire at once.
+    Slices (sell_from = s set): leg j sells n_j / SLICES at the bid on the first close at or below each of the SLICES levels
+    S_open - x (S_open - K), x evenly spaced from s to 1, sell_lag rows later (0 = on that close; the robustness check that
+    asks how much a late sale costs), and what is left at its scheduled close. The proceeds go to stock A, `underlying` in
+    premium mode too, and back to C at the first roll or harvest after the next anchor (at every roll when anchors is None).
+    A slice is no event: the portfolio is not reset on that day.
     Harvest (spec.harvest_at_anchor): every anchor row is an event that closes all held legs (bid /
     ask, close_reason "harvest") and opens none (a roll on the same row opens its legs after), so the
     budget base is cash: the year-end rebalance sweeps a payoff into T-bills instead of carrying put
@@ -422,7 +475,8 @@ def option_sleeve(
     fallback_quotes (int). attrs["legs"]: one dict per leg
     opened (size n != 0), by open date: open_date, close_date (scheduled; None past the data),
     expiry, cp, K, n, unit_cost, closed_on (None if still open), close_reason ("roll" | "expiry" |
-    "monetize" | "harvest" | None), settle_px (the level it settled at; None unless it reached its expiry in
+    "monetize" | "harvest" | "slices": all sold on the way to the strike | None), sold_early (the share of it sold in
+    slices), settle_px (the level it settled at; None unless it reached its expiry in
     the data), source ("chain": a listed contract, "model": none found or no chain). pandas
     deep-copies attrs into every derived object (~50 ms per op on a 9,000-day sleeve), so strip it
     before heavy arithmetic: r = df["ret"].copy(); r.attrs = {}.
@@ -437,15 +491,23 @@ def option_sleeve(
     px, n, kw = _inputs(mkt, spec.settle), len(mkt), {"m": m, "nu": nu, "h": h, "z_cap": z_cap, "beta": beta,
                                                        "chain": chain}
     premium = spec.mode == "premium"
-    ev = mkt.index.get_indexer(roll_dates(mkt.index, spec.roll_every_months, offset_bdays, spec.roll_when))
-    ev = ev[px["eff"][ev] >= 0].tolist()
     steps = [math.ceil((L.hold_months or L.tenor_months) / spec.roll_every_months) for L in spec.legs]
-    plan = [(t, L, ev[k + s] if k + s < len(ev) else n)
-            for k, t in enumerate(ev) for L, s in zip(spec.legs, steps) if k % L.every_months == 0]
+    plan, stops = [], set()
+    for off in range(offset_bdays, offset_bdays + spec.buys_per_month * (MONTH_DAYS // spec.buys_per_month),
+                     MONTH_DAYS // spec.buys_per_month):  # one calendar per purchase
+        ev = mkt.index.get_indexer(roll_dates(mkt.index, spec.roll_every_months, off, spec.roll_when))
+        ev = ev[px["eff"][ev] >= 0].tolist()
+        stops.update(ev)
+        plan += [(t, L, ev[k + s] if k + s < len(ev) else n, off)
+                 for k, t in enumerate(ev) for L, s in zip(spec.legs, steps) if k % L.every_months == 0]
     legs = _open_legs(px, plan, offset_bdays, **kw)  # strikes are path-independent: price every scheduled leg up front
     due: dict[int, list[dict]] = {}
+    rolls = set(stops)
     for g in legs:
         due.setdefault(g["open"], []).append(g)
+        if spec.sell_from is not None:
+            g["sales"] = _slice_rows(px["spx"], g, spec.sell_from, sell_lag)
+            stops.update(g["sales"])
 
     if underlying is None:
         r_und = mkt["spxtr"].ffill().pct_change()
@@ -465,7 +527,8 @@ def option_sleeve(
         at = mkt.index.searchsorted(pd.DatetimeIndex(anchors))
         anchor[at[at < n]] = True
     budget = 1.0  # the anchor budget base, in the state's units (rescaled with it at every event)
-    for stop in [*ev, n]:
+    reset = False  # a portfolio reset has passed since slice money last went back to cash
+    for stop in [*sorted(stops), n]:
         while True:
             # mark rows pos+1 .. stop-1 with fixed holdings, cut at a monetize trigger or a harvest
             days = np.arange(pos + 1, stop)
@@ -476,7 +539,7 @@ def option_sleeve(
             if spec.monetize_mult is not None:
                 hits = np.flatnonzero(_cashed_in(held, val, spec.monetize_mult))
                 cut = hits[0] if len(hits) else cut
-            if spec.harvest_at_anchor and held:
+            if spec.harvest_at_anchor and (held or premium and A):
                 hits = np.flatnonzero(anchor[days[:cut]])
                 cut = hits[0] if len(hits) else cut
             days, navs = days[:cut], navs[:cut]
@@ -488,7 +551,7 @@ def option_sleeve(
             # ponytail: ret is a double. Under a flat or near-flat put wing a far-OTM put held to expiry at f ~ 1
             # marks below 1e-16 of the day before in the last ~4 trading days at VIX <= 15, ret rounds to -1, and a
             # gain or crash payoff in expiry week is lost to compounding (test_expiry_week_payoff_is_lost_to_return_
-            # rounding). The default linear wing (the anchored slope) keeps such marks alive at VIX 12 for SKEW >=
+            # rounding). The default linear wing keeps such marks alive at VIX 12 for SKEW >=
             # 100.5; a finite z_cap or a flat smile still rounds ret to -1. Add a NAV column (or have the engine read
             # sleeve NAV levels) if hold-to-expiry premium presets are used.
             with np.errstate(divide="ignore", invalid="ignore"):
@@ -511,16 +574,28 @@ def option_sleeve(
             # missing from the data, or under a chain with offset_bdays > 0 (the listed monthly expires before the
             # shifted roll). Sweep it to cash on the settle row if gappy panels or offset chain sweeps matter.
             for g in held:
-                if g["close"] <= t or monetize or harvest:
-                    i, expired = t - g["open"], t >= g["settle"]
+                i, expired = t - g["open"], t >= g["settle"]
+                if g["close"] > t and not harvest and t in g["sales"]:  # slices: the money buys the underlying
+                    k = g["sales"].count(t)
+                    part = g["n"] * (k / (SLICES - g["sold"]))
+                    A += part * (g["mid"] if expired else g["bid"])[i]
+                    g["n"] -= part
+                    g["sold"] += k
+                    if g["sold"] == SLICES:
+                        g["closed_on"], g["reason"] = t, "slices"
+                elif g["close"] <= t or monetize or harvest:
                     C += g["n"] * (g["mid"] if expired else g["bid"] if g["leg"].qty > 0 else g["ask"])[i]
                     g["closed_on"] = t
                     early = "harvest" if harvest else "monetize"
                     g["reason"] = early if g["close"] > t else "expiry" if expired else "roll"
             held = [g for g in held if g["closed_on"] is None]
+            roll = t in rolls or harvest or monetize  # a day of slices alone is not an event: the portfolio does not reset
+            reset |= anchors is None or bool(anchor[pos + 1 : t + 1].any())
+            if premium and roll and reset:
+                A, C, reset = 0.0, A + C, False
             marks = sum(g["n"] * g["mid"][t - g["open"]] for g in held)
             nav_pre = A + C + marks
-            ret[t], event[t] = (nav_pre / nav - 1 if nav > 0 else 0.0), True
+            ret[t], event[t] = (nav_pre / nav - 1 if nav > 0 else 0.0), roll
             wiped = nav_pre <= WIPED_OUT
             if wiped:  # DEVIATION from the brief (pure premium only): overlay too, if its stock hits 0
                 ret[t], A, C, lvl = -1.0, 0.0, 1.0, 1.0
@@ -532,7 +607,8 @@ def option_sleeve(
             A, C, lvl, budget = A / nav_pre, C / nav_pre, lvl * nav_pre, budget / nav_pre
             for g in held:
                 g["n"] /= nav_pre
-            reopen = _open_legs(px, [(t, g["leg"], g["close"]) for g in rest], offset_bdays, **kw) if monetize else []
+            reopen = (_open_legs(px, [(t, g["leg"], g["close"], g["offset"]) for g in rest], offset_bdays, **kw)
+                      if monetize else [])
             legs += reopen
             new = reopen + due.get(t, [])
             if new:
@@ -541,13 +617,15 @@ def option_sleeve(
                 if premium:
                     if not u > 0:
                         raise ValueError(f"premium package costs {u:.4f} <= 0 on {mkt.index[t]:%Y-%m-%d}")
-                    B = spec.premium_frac * C
+                    share = spec.premium_frac * len({g["offset"] for g in new}) / spec.buys_per_month
+                    B = share * C
                     if spec.budget_base == "anchor":
-                        B = max(min(spec.premium_frac * budget, C), 0.0)
+                        B = max(min(share * budget, C), 0.0)
                     N, C = B / u, C - B
                 else:
-                    A, C = (A + C) / (1 + spec.coverage * u / S), 0.0
-                    N = spec.coverage * A / S
+                    cov = spec.coverage / spec.buys_per_month
+                    A, C = (A + C) / (1 + cov * u / S), 0.0
+                    N = cov * A / S
                     B = N * u
                 for g in new:
                     g["n"] = g["leg"].qty * N
@@ -559,7 +637,7 @@ def option_sleeve(
             if t == stop:
                 break
 
-    legs = [g for g in legs if g["n"]]  # drop N = 0 packages (premium cash all in legs held over the roll)
+    legs = [g for g in legs if g.get("n_out")]  # drop N = 0 packages (premium cash all in legs held over the roll)
     for g in legs:  # leg-days priced by a fallback (carried inputs / no chain quote): held or closed, pre-settlement
         e = min(n if g["closed_on"] is None else g["closed_on"] + 1, g["settle"])
         fb[g["open"] : e] += g["fb"][: e - g["open"]]
@@ -579,6 +657,7 @@ def option_sleeve(
             "unit_cost": g["unit_cost"],
             "closed_on": None if g["closed_on"] is None else date[g["closed_on"]],
             "close_reason": g["reason"],
+            "sold_early": g["sold"] / SLICES,
             "settle_px": (float(px["settle"][g["settle"]]) if g["settle"] < n
                           and (g["closed_on"] is None or g["closed_on"] >= g["settle"]) else None),
             "source": g["source"],
