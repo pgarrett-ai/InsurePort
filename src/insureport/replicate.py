@@ -73,7 +73,7 @@ TOLERANCE = {
 }
 WINDOWS = {"PPUT": ("2016-01-01", None), "PPUT3M": ("2016-01-01", None), "CLL": ("2008-08-26", None)}  # OOS
 TRAIN_END = "2015-12-31"
-M_GRID = (0.5, 0.75, 1.0, 1.25, 1.5)  # calibrate_skew's default: scales on the anchored slope around SKEW_MULT 1
+M_GRID = (0.5, 0.75, 1.0, 1.25, 1.5)  # calibrate_skew's default: scales on the smile's slope around SKEW_MULT 1
 LAUNCH = {"PPUT": "2015-08-03", "CLL": "2008-09-04", "PPUT3M": "2021-08-02"}  # earlier levels are Cboe back-tests
 SPLICES = {"CLL": "2009-10-16"}  # Cboe file breaks: the level steps with no market move behind it
 BAD_MARKS = {"CLL": ("2020-02-28", "2020-03-02")}  # likely bad put marks (CLL and CLL3M alike): flagged, kept
@@ -293,8 +293,8 @@ def calibrate_skew(
     h: float = 0.0,
 ) -> pd.DataFrame:
     """PPUT replication (replicate's defaults: Cboe conventions and fill, pricing.SKEW_BETA) on mkt up to train_end
-    for each m of m_grid, a scale on the anchored slope (pricing.skew_slope), indexed by m. Informational:
-    SKEW_MULT stays 1, the slope of the observed chain; the grid shows how far PPUT's level would pull it.
+    for each m of m_grid, a scale on the smile's slope (pricing.skew_slope), indexed by m. Informational:
+    SKEW_MULT stays 1, the slope of real SPY quotes; the grid shows how far PPUT's level would pull it.
 
     The panel is cut at train_end before anything runs (the term-structure back-fill included),
     so nothing later leaks in. Columns: te, dcagr, corr (tracking over the whole training panel),
@@ -302,17 +302,15 @@ def calibrate_skew(
     slope cap for a 30-day option at that day's VIX, pricing._slope_cap at nu 1 and Z_CAP, where m
     stops moving prices; the cap tightens as T falls, so later in each PPUT month it binds more often)
     and best: the m with the smallest |dcagr| on the training panel, ties to the lower te.
-    Why CAGR rather than te: m sets the premium level, which te (a demeaned std) barely sees. Under the
-    old slope c = m gamma / 6 on PPUT 1990-2015 te fell only 0.30 pp across m 0.2..1.0 while dcagr fell
-    2.9 pp, so te alone picked the grid edge; and fitting |dcagr| moved m from 0.2 to 0.05 with fill and
-    settlement conventions closing data cannot identify, which is why m is no longer fitted. On the
-    anchored slope too te barely moves across the grid while dcagr moves a lot, and PPUT's level would
-    pull m to the grid's low edge (scripts/calibrate.py prints the live grid). The 1990-2015 fill add-on
-    lowers the replica's CAGR, so it pulls the best m down.
+    Why CAGR rather than te: m sets the premium level, which te (a demeaned std) barely sees across the grid
+    while dcagr moves a lot (scripts/calibrate.py prints the live grid). Why neither sets m: the level also
+    depends on fill and settlement conventions that closing data cannot identify, so the smile is fitted to
+    option quotes and the index replicas only check it. The 1990-2015 fill add-on lowers the replica's CAGR,
+    so it pulls the best m down.
     """
     train = mkt.loc[:train_end]
     days = train[["skew", "vix"]].dropna()
-    c_max = pricing._slope_cap(30 / 365, days["vix"] / 100, 1.0, pricing.Z_CAP)
+    c_max = pricing._slope_cap(30 / 365, pricing.atm_vol(days["vix"] / 100, days["skew"]), 1.0)
     rows = {}
     for m in m_grid:
         t = tracking(replicate(train, "PPUT", m=m, h=h), train["pput"], train["spxtr"])

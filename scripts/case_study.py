@@ -25,7 +25,7 @@ Experiments:
    1997-2016 next to the book's reported +67 / +18 / -17 bp, and on 1928-latest), estimated-mode dice for
    the model-priced sleeves with their breakeven crash frequency, and the crash-frequency sweep;
 8. pricing sensitivity of dao_ch9 and universa_model on the S&P 500 core: m x {0.5 .. 1.5}, nu {0.8 .. 1.2},
-   h {0, 0.05, 0.1, 0.2}, z_cap {2.5, 3, 4}, and beta {0, 0.5, 1} (DEVIATION from the brief, which lists the
+   h {0, 0.05, 0.1, 0.2}, z_cap {2.5, 3, 4}, and beta {0, 0.25, 0.5} (DEVIATION from the brief, which lists the
    first four: pricing.SKEW_BETA's docstring and scripts/calibrate.py promise the beta sweep here);
 9. validation: replicate.validate (PPUT / PPUT3M / CLL) with the replica charts, and the Universa known-answer
    checks (self-reported, informational);
@@ -76,7 +76,7 @@ VARIANTS = [  # (parameter, setting, pricing_kw): one assumption at a time from 
     *(("nu", f"nu {v:g}", {"nu": v}) for v in (0.8, 0.9, 1.0, 1.1, 1.2)),
     *(("h", f"h {v:g}", {"h": v}) for v in (0.0, 0.05, 0.1, 0.2)),
     *(("z_cap", f"z_cap {v:g}", {"z_cap": v}) for v in (2.5, 3.0, 4.0)),
-    *(("beta", f"beta {v:g}", {"beta": v}) for v in (0.0, 0.5, 1.0)),
+    *(("beta", f"beta {v:g}", {"beta": v}) for v in (0.0, pricing.SKEW_BETA, 0.5)),
 ]
 SCENARIOS = (  # (window, start = the close it is measured from, end); peak-to-trough metrics.CRASHES dates for 2011/1998/1990
     ("2008", "2007-12-31", "2008-12-31"),

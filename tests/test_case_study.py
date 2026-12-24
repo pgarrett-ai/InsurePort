@@ -244,7 +244,7 @@ def test_sensitivity_table_sweeps_every_pricing_knob_one_at_a_time():
     n = dict(t["parameter"].value_counts())
     assert n == {"base": 1, "m": 5, "nu": 5, "h": 4, "z_cap": 3, "beta": 3}
     base = t.at[0, "d_cagr_bp"]
-    for p in ("m", "nu", "beta"):  # x1 / 1 / 0.5 is the base setting itself
+    for p in ("m", "nu", "beta"):  # x1 / 1 / 0.25 is the base setting itself
         assert t.loc[t["parameter"] == p, "d_cagr_bp"].sub(base).abs().min() == pytest.approx(0, abs=1e-9)
     assert t.loc[t["parameter"] == "nu", "d_cagr_bp"].nunique() > 1
     bars = backtest.tornado_rows(t.iloc[1:], "d_cagr_bp", base)

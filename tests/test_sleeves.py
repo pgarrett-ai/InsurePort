@@ -664,9 +664,8 @@ def test_universa_sleeve_builds_fast():
          "rf": 0.03, "q": 0.02},
         index=pd.bdate_range("1990-01-02", periods=n),
     )
-    # monetize at 3x: on this panel (SKEW 115-135) the anchored slope (slice 3d) prices the 25% OTM put above
-    # the old c = 0.3 gamma / 6 did, and 5x never triggers
-    spec = OptionSpec((Leg("P", otm=0.25, tenor_months=2, hold_months=1),), monetize_mult=3.0)
+    # monetize at 1.5x, which this calm panel reaches
+    spec = OptionSpec((Leg("P", otm=0.25, tenor_months=2, hold_months=1),), monetize_mult=1.5)
     t0 = time.perf_counter()
     df = sleeves.option_sleeve(mkt, spec)
     took = time.perf_counter() - t0

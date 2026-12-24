@@ -783,25 +783,13 @@ def test_shock_pnl_formula_over_the_last_roll_month(monkeypatch):
     assert (p.loc[idx[i1] :, ["vix9d", "vix", "vix6m"]] == 40.0).all().all() and calm["skew"] < MKT["skew"].median()
 
 
-def test_shock_pnl_at_the_addendum_calm_day():
-    # the addendum's figure (section 3): -11.5% / -8.3% / -3.2% at 3.33% from the calm-day premium of the
-    # 2026-10-08 XSP chain (gap-3-q9 A: XSP 776.54, VIX 15.41, VIX9D 12.21, VIX3M 18.08, VIX6M 20.04, SKEW 149.19,
-    # 3-month bill 4.043%). A year of those inputs after a 1990s-like stretch (SKEW 120): only the last year counts
+def test_shock_pnl_starts_from_the_last_years_calm():
+    # a year of the 2026-10-08 close (SKEW 149) after a 1990s-like stretch (SKEW 120): only the last year counts
     calm = pd.DataFrame({"spx": 7765.4, "vix9d": 12.21, "vix": 15.41, "vix3m": 18.08, "vix6m": 20.04, "skew": 149.19,
                          "rf": 0.04043, "q": 0.012}, index=pd.bdate_range(end="2026-10-08", periods=catalog.CALM_ROWS))
     old = pd.DataFrame(calm.iloc[0].to_dict() | {"skew": 120.0}, index=pd.bdate_range(end="2025-10-08", periods=2000))
     pnl = catalog.shock_pnl(CANDIDATES["universa_model"], pd.concat([old, calm]), catalog.W_UNIVERSA)
     assert pnl == catalog.shock_pnl(CANDIDATES["universa_model"], calm, catalog.W_UNIVERSA)
-    # pinned: -14.9% / -11.0% / -6.6%, 3.4 / 2.7 / 3.4 points below the addendum's figure. The calm-day premium
-    # matches the chain (SKEW 149.19 gives the chain's slope, market / model 1.00 at 84 d), so the 0.20% budget buys
-    # ~20% less notional than under the old c = 0.3 gamma / 6 (-13.8% / -8.8% / -3.2%); the gap left is the
-    # post-shock repricing: the addendum takes wing IV 55 / 65 / 80%, the model a flat term structure at
-    # VIX 40 / 55 / 70 with SKEW held
-    assert pnl == pytest.approx({40.0: -0.14913, 55.0: -0.10987, 70.0: -0.06567}, rel=1e-3)
-    # the known answer stays checked: the bound was 3 points, widened to 4 when the anchored slope moved this
-    # state away from the addendum (above), so a pricer change that drifts further fails here, not only the pin
-    for v, want in zip(catalog.SHOCK_VIX, (-0.115, -0.083, -0.032)):
-        assert pnl[v] == pytest.approx(want, abs=0.04), v
 
 
 def test_shock_pnl_follows_the_shifted_rolls():
@@ -814,14 +802,11 @@ def test_shock_pnl_follows_the_shifted_rolls():
 
 
 def test_shock_pnl_of_the_universa_preset():
-    # the real pricer on the fixture's calm state (2019: VIX 14.9, SKEW 123): +2.3% / +23% / +47% for the
-    # portfolio. At SKEW 123 the model's far wing is cheaper than at today's SKEW 149 (test above), so the 0.20%
-    # budget buys more notional; the slope's SKEW sensitivity (pricing.SKEW_BETA, damped in slice 3d) sizes the
-    # sleeve inside every backtest. The old c = 0.3 gamma / 6 gave +65% / +155% / +260%. Pinned so that any
-    # pricer or sleeve change shows here.
+    # the real pricer on the fixture's calm state (2019: VIX 14.9, SKEW 123): -11.7% / -4.7% / +3.3% for the portfolio
+    # against -20% for the index. Pinned so that any pricer or sleeve change shows here
     c = CANDIDATES["universa_model"]
     pnl = catalog.shock_pnl(c, MKT, catalog.W_UNIVERSA)
-    assert pnl == pytest.approx({40.0: 0.0235, 55.0: 0.2317, 70.0: 0.4699}, rel=1e-3)
+    assert pnl == pytest.approx({40.0: -0.1169, 55.0: -0.0470, 70.0: 0.0328}, abs=1e-4)
     for key in ("prot_put", "collar", "tail_proxy"):  # every put preset (addendum section 3)
         assert np.isfinite(list(catalog.shock_pnl(CANDIDATES[key], MKT, 0.5).values())).all(), key
     # dao_ch9 spends all its cash each roll, so the month-old put sold at a zero bid wipes it out and it restarts

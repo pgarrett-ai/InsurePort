@@ -10,8 +10,7 @@ mid), the smile and convention knobs reaching the replica and the table, validat
 and fill on and calibrate_skew running on replicate's Cboe defaults, the validation table (its pass flags, the run
 settings, the CLL bad-mark flag), a neutralised splice (unsplice's hand values: the levels from the
 splice on rescaled) and too-short windows, a regression pin of
-PPUT tracking at the pricer's defaults (SKEW_MULT 1 on the anchored slope, SKEW_BETA 0.5; TE bound only,
-slice 5's |dCAGR| <= 1%/yr bound breached and recorded there), the calibration grid (its default m grid;
+PPUT tracking at the pricer's defaults, the calibration grid (its default m grid;
 smallest |dCAGR|, ties to the lower TE; slope-cap share; nothing after train_end used) and unknown
 targets and settings.
 
@@ -120,21 +119,17 @@ def test_knobs_reach_the_replica_and_the_table():
                                rtol=1e-9, atol=0)
 
 
-def test_naive_conventions_reproduce_slice_5():
-    """conventions="naive" is the slice-5 replica (strikes 0.95 / 0.90 / 1.10 x the close, continuous,
-    settled at the close); the default cboe fill is the mid after 2015. Levels pinned from the pre-5b code
-    (slice-5 conventions on the slice-3c linear-wing pricer with the VIX1Y pillar) on this fixture at
-    SKEW_MULT 0.3 under the old slope c = m gamma / 6, which is beta = 1 at m = 0.3 GAMMA_REF / (6 SLOPE_REF)
-    (slice 3d): the same levels to float noise."""
-    old = {"m": 0.3 * pricing.GAMMA_REF / (6 * pricing.SLOPE_REF), "beta": 1.0}
+def test_naive_conventions_pin():
+    """conventions="naive": strikes 0.95 / 0.90 / 1.10 x the close, continuous, settled at the close; the default cboe fill is
+    the mid after 2015. Levels on this fixture at the default smile, pinned so that a pricer or convention change shows."""
     mkt = MKT.assign(pput3m=(MKT["spxtr"] / 60).where(MKT.index >= "2018-06-01"))
     pins = {
-        "PPUT": {"2018-02-09": 844.7875855550132, "2018-12-24": 785.3898217654562, "2019-12-31": 1030.005626387901},
-        "CLL": {"2018-06-29": 794.9640789772856, "2018-12-24": 785.3062561400677, "2019-12-31": 1010.3601034011399},
-        "PPUT3M": {"2018-06-29": 89.51158345449845, "2018-12-24": 84.75928959033531, "2019-12-31": 113.91488318342678},
+        "PPUT": {"2018-02-09": 841.9820753275727, "2018-12-24": 787.3874842213127, "2019-12-31": 1030.2141753840374},
+        "CLL": {"2018-06-29": 796.8435461507042, "2018-12-24": 790.2455189612597, "2019-12-31": 1018.5541772683945},
+        "PPUT3M": {"2018-06-29": 89.40594315529674, "2018-12-24": 84.78859977300142, "2019-12-31": 113.69932663853153},
     }
     for which, vals in pins.items():
-        s = replicate.replicate(mkt, which, conventions="naive", **old)
+        s = replicate.replicate(mkt, which, conventions="naive")
         assert s[list(vals)].tolist() == pytest.approx(list(vals.values()), rel=1e-12)
 
 
@@ -307,17 +302,12 @@ def test_unsplice_rescales_from_the_splice_on(monkeypatch):
 
 
 def test_pput_tracking_regression_pin():
-    """PPUT on the 2018-2019 fixture at the committed defaults (SKEW_MULT 1 on the slope anchored to the observed
-    market smile, SKEW_BETA 0.5; not fitted to PPUT), Cboe conventions and fill (h = 0): te = 0.01007,
-    dcagr = -0.01378, corr = 0.98868 (23 months). Before slice 3d (c = 0.3 gamma / 6) te 0.01045, dcagr -0.00797,
-    corr 0.98568; slice 5 (naive, m 0.3) had te 0.0112, dcagr +0.0092. The anchored slope is steeper than the
-    old one below SKEW ~156 (0.191 vs 0.130 at the fixture's median SKEW 126), so the 5% OTM put costs more and
-    the replica lags Cboe's PPUT by 0.58 pp/yr more. Loose bound: te within 2x the out-of-sample TE tolerance.
-    Slice 5 also bounded |dcagr| <= 1%/yr here; the pinned -1.38% breaches it (live out-of-sample PPUT dCAGR:
-    figures/validation_table.md), an open trade-off of the anchored slope, so only the pin holds dcagr."""
+    """PPUT on the 2018-2019 fixture at the default smile (fitted to SPY quotes, not to PPUT), Cboe conventions and fill:
+    te and |dcagr| within loose bounds, and pinned (live out-of-sample figures: figures/validation_table.md)."""
     t = replicate.tracking(replicate.replicate(MKT, "PPUT"), MKT["pput"], MKT["spxtr"])
     assert t["te"] <= 2 * replicate.TOLERANCE["PPUT"]["te"]
-    assert (t["te"], t["dcagr"], t["corr"]) == pytest.approx((0.01007, -0.01378, 0.98868), abs=1e-5)
+    assert abs(t["dcagr"]) <= 0.01
+    assert (t["te"], t["dcagr"], t["corr"]) == pytest.approx((0.00933, -0.00787, 0.99448), abs=1e-5)
 
 
 def test_calibrate_skew_marks_one_best(monkeypatch):
@@ -326,10 +316,9 @@ def test_calibrate_skew_marks_one_best(monkeypatch):
     g = replicate.calibrate_skew(MKT, m_grid=[0.5, 2.0, 3.0], train_end="2019-12-31")
     assert g.index.tolist() == [0.5, 2.0, 3.0] and g["best"].sum() == 1
     assert {"te", "dcagr", "corr", "cap_share"} <= set(g.columns)
-    # the slope cap binds where m 0.263 (gamma / 4.919)^0.5 > c*, c* the 30 d cap at the day's VIX (0.39 .. 0.64
-    # on the fixture, median 0.46; SKEW 111 .. 159): never at m 0.5 (nor anywhere on the default grid, up to
-    # m 1.5), 109 days at m 2, 386 at m 3
-    assert g["cap_share"].tolist() == pytest.approx([0, 109 / len(MKT), 386 / len(MKT)])
+    # the slope cap binds where m x the slope (0.20 .. 0.31 on the fixture) exceeds the 30 d cap at the day's VIX and SKEW:
+    # never at m 0.5, 345 days at m 2, all 503 at m 3
+    assert g["cap_share"].tolist() == pytest.approx([0, 345 / len(MKT), 1])
     assert g.index[g["best"]].tolist() == [g["dcagr"].abs().idxmin()]
     monkeypatch.setattr(replicate, "replicate", lambda mkt, which, **kw: kw["m"])  # tracking sees m as the synth
     monkeypatch.setattr(replicate, "tracking", lambda m, a, b: {"te": {0.3: 0.02, 0.5: 0.01, 0.7: 0.03}[m],
