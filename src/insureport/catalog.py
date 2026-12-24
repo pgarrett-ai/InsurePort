@@ -51,9 +51,11 @@ REPLACES = "100% weight replaces the portfolio"  # w* = 1
 UNIVERSA_LABEL = "self-reported, hypothetical, window-dependent"
 CASH_GRID = np.linspace(0, 1, 41)  # the T-bill frontier behind the AQR twins
 RELEVER_MAX_W = 1 / 3  # relever borrows w: L = 1 / (1 - w) <= 1.5, the design's "hold more equity" range
-OFFSETS = (5, 10, 15)  # roll-offset sweep, business days
 SHOCK, SHOCK_VIX = -0.20, (40.0, 55.0, 70.0)  # shock_pnl: the S&P 500 month, every VIX pillar at its end
+SHOCK_SKEW = 118.0  # and SKEW: its median over the 207 days with VIX above 40, 1998-2025; it falls in crashes
 CALM_ROWS = 252  # shock_pnl's pre-shock state: the medians of mkt's last year, the same recent market as its spot
+FAR_DEARER = 1.1  # evaluate's far_puts_dearer check: this much more smile slope, a 30% OTM put about 40% dearer
+SELL_FROM = (None, 0.25, 0.5, 0.75, 1.0)  # the selling rules the Stress lab and the case study compare (sell_rule names them)
 MIN_PERIODS = 5  # fewer rebalance periods leave a block bootstrap nothing to resample: n/a
 BLEED_WARN = 0.026  # calm-year bleed warning, %/yr of NAV (Brown's gross-decay estimate; addendum section 3)
 TAIL_BOND, TAIL_BUDGET, TAIL_FEE = 0.90, 0.01, 0.006  # TAIL proxy: bond share of the non-put capital, puts / NAV a month, fee
@@ -62,12 +64,13 @@ TAIL_CALENDAR = {2018: 0.0233, 2019: -0.1399, 2020: 0.0698, 2021: -0.1281, 2022:
                  2024: -0.0998, 2025: 0.0574}
 # Universa's 96.67 / 3.33 portfolio vs the S&P 500 [universa-practice Q2; 3, 4]: (check, window start (the
 # close before it), end, Universa portfolio, S&P 500, drag: the row compares the sleeve's contribution in
-# portfolio points, portfolio - 0.9667 S&P 500)
+# portfolio points, portfolio - 0.9667 S&P 500). A window of more than a year is growth a year
 UNIVERSA_CHECKS = (
     ("March 2020", "2020-02-28", "2020-03-31", 0.004, -0.124, False),
     ("Q1 2020", "2019-12-31", "2020-03-31", -0.063, -0.196, False),
     ("2019 sleeve drag (portfolio points)", "2018-12-31", "2019-12-31", -0.0169, 0.315, True),
     ("Mar-Dec 2008", "2008-02-29", "2008-12-31", 0.099, -0.307, False),
+    ("Mar 2008-Mar 2020, a year", "2008-02-29", "2020-03-31", 0.115, 0.0792, False),
 )
 LAUNCH = {k.lower(): v for k, v in replicate.LAUNCH.items()} | {"vxth": "2011-07-29"}  # by index source
 TIERS = {"cost-effective (robust)": 0, "cost-effective (fragile)": 1, "not cost-effective": 2,
@@ -116,8 +119,11 @@ _RULE_B = {"tenor_months": 2, "hold_months": 2}
 # the live tranches into T-bills (harvest_at_anchor), so the year's budget is cash: a base of Q4-marked puts that
 # decayed before they were sold ran the fixture's sleeve dry by June 2019 and wiped it out (-100%) in July.
 # ponytail: the harvest sells the December tranche a month early, so January holds one tranche, not two
+# sell_from 0.5: in a crash each put is sold in fifths from half-way to its strike. Designed on US crashes (+0.6% a year over
+# never selling early in 1929-2007 at model prices, +1.4% in 2008-2025 at real SPY quotes) and then run unchanged on 19
+# other stock indices, 17 of them foreign: better in all 19, by 0.6% a year on average (METHODOLOGY 5.11)
 UNIVERSA_SPEC = OptionSpec((Leg("P", otm=0.30, **_RULE_B),), premium_frac=0.06, budget_base="anchor",
-                           roll_when="month_start", harvest_at_anchor=True)
+                           roll_when="month_start", harvest_at_anchor=True, buys_per_month=4, sell_from=0.5)
 # TAIL proxy: one premium sleeve whose non-put capital earns TAIL_BOND of the DGS10 bond proxy plus T-bills (the carry
 # build_sleeve passes), spending TAIL_BUDGET of its NAV at every roll (anchors None), the ladder never rescaled
 TAIL_SPEC = OptionSpec(
@@ -133,11 +139,11 @@ CANDIDATES: dict[str, Candidate] = {c.key: c for c in (
         "universa_model", "Universa model 96.67/3.33", "insurance", "option", UNIVERSA_SPEC, w_grid=_FINE,
         rebalance="annual", model_priced=True,
         # addendum section 3 / D2; universa-practice Q2-Q3; Rule B, dao-of-capital-taleb Q3.4
-        note="96.67% portfolio, 3.33% in a put sleeve that keeps its spare cash in T-bills, reset at year-end. On "
-             "the first trading day of each month it spends 6% of the sleeve (0.20% of the portfolio) on S&P 500 "
-             "puts 30% out of the money with about 11 weeks to run, and sells them with at most 35 days left. No "
-             "profit-taking unless you set it. A reconstruction: Universa's live rules are not public, and its own "
-             f"figures are {UNIVERSA_LABEL}.",
+        note="96.67% portfolio, 3.33% in a put sleeve that keeps its spare cash in T-bills, reset at year-end. Each "
+             "month it spends 6% of the sleeve (0.20% of the portfolio), in four weekly parts, on S&P 500 puts 30% out of "
+             "the money with about 11 weeks to run, and sells them with two to three weeks left. In a crash it sells each "
+             "put in fifths from half-way to the strike and moves the money to the portfolio. A reconstruction: Universa's "
+             f"live rules are not public, and its own figures are {UNIVERSA_LABEL}.",
     ),
     Candidate(
         "universa_2023", "Universa 2023 98/2", "insurance", "option", UNIVERSA_SPEC, w_grid=(0.02,),
@@ -158,32 +164,34 @@ CANDIDATES: dict[str, Candidate] = {c.key: c for c in (
         w_grid=tuple(np.round([*np.arange(1, 5) * 0.0005, *np.arange(1, 9) * 0.0025], 4).tolist()), model_priced=True,
         # The Dao of Capital ch. 9 prototype; addendum section 3 alternatives; dao-of-capital-taleb design 5
         note="99.5% portfolio, 0.5% spent every month on 2-month S&P 500 puts very far out of the money (delta "
-             "0.005, about 25% below the index), each sold a month later. No leverage. These strikes rest on the "
-             "far end of the price model, which no index checks.",
+             "0.005, about 36% below the index), each sold a month later. No leverage. One purchase a month, so the "
+             "result hangs on which day it is. Never sold early in a crash unless you set it.",
     ),
     Candidate(
         "put_spread", "Put spread 10/25", "insurance", "option",
-        replace(UNIVERSA_SPEC, legs=(Leg("P", otm=0.10, **_RULE_B), Leg("P", otm=0.25, qty=-1.0, **_RULE_B))),
+        replace(UNIVERSA_SPEC, legs=(Leg("P", otm=0.10, **_RULE_B), Leg("P", otm=0.25, qty=-1.0, **_RULE_B)),
+                sell_from=None),
         w_grid=_FINE, rebalance="annual", model_priced=True,
         # critics-and-literature design 8-9
         note="Buys S&P 500 puts 10% out of the money and sells puts 25% out of the money, on the Universa model's "
-             "calendar and budget: 6% of the sleeve a month, reset at year-end.",
+             "calendar and budget: 6% of the sleeve a month in four weekly parts, reset at year-end. Never sold early.",
     ),
     Candidate(
-        "prot_put", "Protective put 5% OTM", "insurance", "option", OptionSpec((Leg("P", otm=0.05),), mode="overlay"),
-        w_grid=_UNIT, model_priced=True,
+        "prot_put", "Protective put 5% OTM", "insurance", "option",
+        OptionSpec((Leg("P", otm=0.05),), mode="overlay", buys_per_month=4), w_grid=_UNIT, model_priced=True,
         # critics-and-literature T1, T12
-        note="1-month S&P 500 puts 5% out of the money, held to expiry, covering the portfolio's downside beta and "
-             "paid for by selling some of the portfolio. Close to what Cboe's PPUT index does.",
+        note="1-month S&P 500 puts 5% out of the money, a quarter of them bought each week, held to expiry, covering the "
+             "portfolio's downside beta and paid for by selling some of the portfolio. Cboe's PPUT index buys all of them "
+             "on one day a month.",
     ),
     Candidate(
         "collar", "Collar 95-110", "insurance", "option",
         OptionSpec((Leg("P", otm=0.05, tenor_months=3, hold_months=3, every_months=3), Leg("C", otm=0.10, qty=-1.0)),
-                   mode="overlay"),
+                   mode="overlay", buys_per_month=4),
         w_grid=_UNIT, model_priced=True,
         # addendum section 5
-        note="A 3-month 95% put bought every third month and a 1-month 110% call sold every month, covering the "
-             "portfolio's downside beta. The structure of Cboe's CLL index.",
+        note="A 3-month 95% put bought every third month and a 1-month 110% call sold every month, each in four weekly "
+             "parts, covering the portfolio's downside beta. The structure of Cboe's CLL index, which trades on one day.",
     ),
     Candidate(
         "pput_idx", "Cboe PPUT index", "insurance", "index", source="pput", w_grid=_UNIT, rebalance="annual",
@@ -330,8 +338,8 @@ def build_sleeve(
     - option, and the composite with a spec (tail_proxy): sleeves.option_sleeve on the panel (term
       structure filled on the whole panel first) from the core's first date, h = H_DEFAULT unless
       pricing_kw (m, nu, h, z_cap, offset_bdays, passed on) says otherwise, chain passed on, anchors
-      _anchors (the rebalance calendar; None for "events" and the composite); overlay specs hold the core
-      (underlying core_r) and options on coverage = beta_down (ValueError unless > 0). The composite's
+      _anchors (the rebalance calendar; None for "events" and the composite); slices (sell_from) buy the core, overlay
+      specs hold it (underlying core_r) and options on coverage = beta_down (ValueError unless > 0). The composite's
       cash earns TAIL_BOND x the par-bond proxy on its source's yields (DGS10, carried onto the panel's
       dates) + the rest T-bills (option_sleeve's carry), less TAIL_FEE accrued on calendar days / 365. The
       returned series carries attrs premium_paid, coverage and fallback_quotes (the sleeve's columns, daily;
@@ -357,7 +365,7 @@ def build_sleeve(
         if c.kind == "composite":
             y = _series(c.source, mkt, px).dropna().reindex(span.index, method="ffill")
             carry = TAIL_BOND * sleeves.bond_proxy(y) + (1 - TAIL_BOND) * sleeves.tbill_sleeve(span)
-        df = sleeves.option_sleeve(span, spec, underlying=core_r if overlay else None, chain=chain,
+        df = sleeves.option_sleeve(span, spec, underlying=core_r if overlay or spec.sell_from else None, chain=chain,
                                    anchors=_anchors(c, span.index), carry=carry, **kw)
         df.attrs = {}  # the leg ledger: nothing below reads it, and pandas deep-copies it into every derived object
         r = df["ret"].copy()
@@ -525,15 +533,16 @@ def shock_pnl(
     The sleeve is the candidate's spec on a synthetic panel of 300 business days from 2001-03-01: S at
     mkt's last S&P 500 close, every VIX pillar, SKEW, rf and q at their medians over mkt's last CALM_ROWS
     rows (today's calm market, as S is: a whole-history median mixes 1990s SKEW, near 120, with today's
-    spot, and the far wing's price, hence the notional the budget buys, moves several-fold with SKEW);
+    spot, and SKEW moves the far puts' price, hence the notional the budget buys);
     between its last two rolls (March / April 2002 for month-start rolls: a steady-state ladder by then,
     clear of the year-end anchor's harvest; anchors as build_sleeve sets them, less any inside the shock) S falls
-    geometrically to (1 + SHOCK) S and every pillar moves linearly to the SHOCK_VIX value. An overlay
+    geometrically to (1 + SHOCK) S, every pillar moves linearly to the SHOCK_VIX value and SKEW to SHOCK_SKEW, which
+    prices 10-15% OTM puts within 3 vol points of the quotes of real crashes. An overlay
     holds that index (its spec's coverage); the TAIL proxy's cash earns T-bills. Pricing as build_sleeve
     (h = H_DEFAULT unless pricing_kw). Raises ValueError when c has no spec.
     """
-    # ponytail: a flat post-shock term structure (real crashes invert it), SKEW held at its calm median, the TAIL
-    # proxy's Treasury held flat through the shock and its fee left out
+    # ponytail: a flat post-shock term structure (real crashes invert it), the TAIL proxy's Treasury held flat through
+    # the shock and its fee left out
     if c.spec is None:
         raise ValueError(f"{c.key}: shock_pnl needs an option spec")
     idx = pd.bdate_range("2001-03-01", periods=300)
@@ -549,8 +558,9 @@ def shock_pnl(
     eq = 1 - w if equity is None else equity
     out = {}
     for v in SHOCK_VIX:
-        panel = pd.DataFrame({"spx": S, "spxtr": S, "skew": calm["skew"], "rf": calm["rf"], "q": calm["q"],
-                              **{p: calm[p] + (v - calm[p]) * k for p in vols}}, index=idx)
+        ends = dict.fromkeys(vols, v) | {"skew": SHOCK_SKEW}
+        panel = pd.DataFrame({"spx": S, "spxtr": S, "rf": calm["rf"], "q": calm["q"],
+                              **{p: calm[p] + (end - calm[p]) * k for p, end in ends.items()}}, index=idx)
         df = sleeves.option_sleeve(panel, c.spec, anchors=anchors, **({"h": H_DEFAULT} | (pricing_kw or {})))
         month = (1 + df["ret"].iloc[i0 + 1 : i1 + 1]).prod() - 1  # from the roll's NAV_post (a restart's unit capital)
         out[v] = float(eq * SHOCK + w * month)
@@ -560,15 +570,17 @@ def shock_pnl(
 def universa_checks(nav_3_33: pd.Series, spxtr: pd.Series) -> pd.DataFrame:
     """Known-answer comparisons with Universa's reported 96.67 / 3.33 portfolio (UNIVERSA_LABEL; informational,
     never fit targets): one row per UNIVERSA_CHECKS window, columns check, universa_reported, ours (the
-    window return of nav_3_33, metrics.window_return from the close before the window; for the drag row
-    its 2019 return minus 0.9667 x the S&P 500's, the sleeve's contribution in portfolio points), gap =
-    ours - universa_reported, spx_reported, spx_ours (spxtr's window return) and label (UNIVERSA_LABEL,
-    D15). NaN where the series do not cover a window."""
+    window return of nav_3_33, metrics.window_return from the close before the window, a year when the window is
+    longer than one; for the drag row its 2019 return minus 0.9667 x the S&P 500's, the sleeve's contribution in
+    portfolio points), gap = ours - universa_reported, spx_reported, spx_ours (the same for spxtr) and label
+    (UNIVERSA_LABEL, D15). NaN where the series do not cover a window."""
     rows = []
     for check, a, b, port, spx, drag in UNIVERSA_CHECKS:
         a, b = pd.Timestamp(a), pd.Timestamp(b)
         ours, spx_ours = metrics.window_return(nav_3_33, a, b), metrics.window_return(spxtr, a, b)
         ours -= (1 - W_UNIVERSA) * spx_ours if drag else 0.0
+        if (b - a).days > 366:
+            ours, spx_ours = ((1 + r) ** (365.25 / (b - a).days) - 1 for r in (ours, spx_ours))
         rows.append({"check": check, "universa_reported": port, "ours": ours, "gap": ours - port,
                      "spx_reported": spx, "spx_ours": spx_ours, "label": UNIVERSA_LABEL})
     return pd.DataFrame(rows)
@@ -606,6 +618,20 @@ def _dice_beats(pair: pd.DataFrame, spx_annual: pd.Series, edge: float) -> bool 
         return None
     g = scenarios.dice_growth(freq, P)
     return bool(g[1] > g[0])
+
+
+def roll_offsets(spec: OptionSpec) -> tuple[int, ...]:
+    """The other roll days to try, in trading days: a quarter, a half and three quarters of the gap between two purchases
+    (5, 10, 15 at one a month; 1, 2, 3 at four). Empty at more than five purchases a month: no gap to move in."""
+    gap = sleeves.MONTH_DAYS // spec.buys_per_month
+    return tuple(gap * j // 4 for j in (1, 2, 3) if gap >= 4)
+
+
+def sell_rule(sell_from: float | None) -> str:
+    """An OptionSpec.sell_from in words."""
+    if sell_from is None:
+        return "never early"
+    return "all at the strike" if sell_from == 1 else f"in fifths from {sell_from:.0%} of the way"
 
 
 def _sold_before_expiry(spec: OptionSpec) -> bool:
@@ -674,11 +700,11 @@ def evaluate(
       section 15, D6) is d_cagr_p50 > 0 and d_cagr_bp > 0; when it passes, the robustness checks run:
       rolling10 (win rate >= 0.5; n/a with no full 10-year window), since2015 (dCAGR from 2015-01-01 > 0),
       ex_best_crash_year, crash_edge_-10% / -20% (estimated-mode dice, _dice_beats; n/a when a regime has
-      no year in the sample), and for option / composite specs dCAGR
-      > 0 again on rebuilt sleeves (build_sleeve with px, beta_down, pricing_kw, chain): roll_offsets
-      (OFFSETS; only when legs are sold before expiry), mid_fills (h 0) and wing_z_cap (z_cap 3, or inf
-      when the base is 3; model-priced only). "cost-effective (robust)" when every check passes (n/a
-      ones skipped), "cost-effective (fragile)" when one fails, else "not cost-effective"; robustness
+      no year in the sample), and for option / composite specs dCAGR > 0 again on rebuilt sleeves
+      (build_sleeve with px, beta_down, pricing_kw, chain): roll_offsets (roll_offsets of the spec; only when
+      legs are sold before expiry), sold_day_late (sell_lag 1; specs sold in slices only), mid_fills (h 0) and
+      far_puts_dearer (m x FAR_DEARER; model-priced only). "cost-effective (robust)" when every check passes
+      (n/a ones skipped), "cost-effective (fragile)" when one fails, else "not cost-effective"; robustness
       names each check's pass / fail / n/a ("not run" otherwise); notes collects the run's caveats.
     Plus _table (the frontier), _nav (its NAV frame) and _cash (the T-bill frontier table), which rank
     drops. beta_down None: the core's downside beta to the S&P 500 (only overlay rebuilds use it). Raises
@@ -820,14 +846,16 @@ def evaluate(
                 t, _ = funded_frontier(core_r, s, np.array([0.0, w_star]), cal, policy, funding, mkt["rf"])
                 return bool(t.at[w_star, "cagr"] > t.at[0.0, "cagr"])
 
-            checks["roll_offsets"] = (all(rebuilt(offset_bdays=k) for k in OFFSETS) if _sold_before_expiry(c.spec)
-                                      else None)
+            offs = roll_offsets(c.spec) if _sold_before_expiry(c.spec) else ()
+            checks["roll_offsets"] = all(rebuilt(offset_bdays=k) for k in offs) if offs else None
             if checks["roll_offsets"] is None:
-                notes.append("roll days not tested: its options are held to expiry")
+                notes.append("roll days not tested: its options are held to expiry"
+                             if not _sold_before_expiry(c.spec) else "roll days not tested: it buys almost every day")
+            if c.spec.sell_from:
+                checks["sold_day_late"] = rebuilt(sell_lag=1)
             checks["mid_fills"] = rebuilt(h=0.0)
             if c.model_priced:
-                z = (pricing_kw or {}).get("z_cap", pricing.Z_CAP)
-                checks["wing_z_cap"] = rebuilt(z_cap=3.0 if np.isinf(z) else np.inf)
+                checks["far_puts_dearer"] = rebuilt(m=FAR_DEARER * (pricing_kw or {}).get("m", pricing.SKEW_MULT))
         failed = [k for k, v in checks.items() if v is False]
         verdict = "cost-effective (fragile)" if failed else "cost-effective (robust)"
         if failed:

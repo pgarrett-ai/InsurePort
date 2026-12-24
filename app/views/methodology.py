@@ -32,10 +32,13 @@ METHOD = {  # term: rule
     "Benchmark": "Less equity: a T-bill mix with the same max drawdown",
     "Funding": "Weight w in the haven, from selling holdings or from borrowing",
     "Rebalance": "Back to weight w on the haven's calendar or the sidebar's",
-    "Option prices": "Black-Scholes-Merton on VIX and SKEW, a spread on every trade"}
+    "Option prices": "Black-Scholes-Merton on VIX and SKEW, a spread on every trade",
+    "Purchases": "A quarter of the budget weekly; Deep OTM and TAIL proxy monthly",
+    "Crash sales": "Universa-style puts: in fifths from half-way to the strike"}
 WRITE_UP = "[Full write-up: formulas, data, sources](https://github.com/pgarrett-ai/InsurePort/blob/main/METHODOLOGY.md)"
 DISCLOSURES = """
-- **Modelled option prices are not traded prices.** Nothing checks puts far out of the money.
+- **Modelled option prices are not traded prices.** Far puts can be 20% off in a given year.
+- **Crash sales** trade at that day's close. Selling a day late costs part of the gain.
 - **Best weights are picked in hindsight,** on the history they are scored on.
 - **Roll-day luck** changes option results by itself.
 - **Survivors only:** today's holdings are ones that lasted.
@@ -50,7 +53,7 @@ st.table(pd.DataFrame({"rule": METHOD}).rename_axis("term"))
 st.markdown(WRITE_UP)
 
 st.header("Option model vs real indices", help=(
-    "The model copies three Cboe option indices on dates it was not fitted on. A copy passes when all three are within "
+    "The model copies three Cboe option indices it was not fitted to. A copy passes when all three are within "
     "their limits: " + "; ".join(f"{k}: tracking error {t['te']:.1%}, CAGR gap {t['dcagr']:.2%}, correlation {t['corr']:.2f} "
                                  "or more" for k, t in replicate.TOLERANCE.items())
     + f". Trades fill as Cboe's do: at the closing mid price plus {replicate.FILL_ADD:g} index points per option through "

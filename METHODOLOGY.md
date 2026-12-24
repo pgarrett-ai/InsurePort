@@ -2,7 +2,7 @@
 
 This document describes every formula, data source, modelling choice, validation result and known limitation in InsurePort. It is written against the code in `src/insureport/` (module and function names are given as `module.function`) and the outputs committed with it.
 
-**Where the numbers come from.** Validation numbers come from `scripts/calibrate.py`: the table it writes to `figures/validation_table.md`, and the sensitivity rows it prints (sections 5.4 and 5.7). Case-study numbers come from `figures/case_study_tables.md`, written by `scripts/case_study.py` (market data to 2026-10-09; its header has the run date) and copied into [`CASE_STUDY.md`](https://github.com/pgarrett-ai/InsurePort/blob/main/CASE_STUDY.md) with table ids such as "t08". Formula checks come from the test suite (`tests/`), cited by test name. Figures quoted from books and papers are marked with their reference in section 11. Numbers move when the data refresh.
+**Where the numbers come from.** Validation numbers come from `scripts/calibrate.py`: the table it writes to `figures/validation_table.md`, and the sensitivity rows it prints (sections 5.4 and 5.7). Case-study numbers come from `figures/case_study_tables.md`, written by `scripts/case_study.py` (market data to 2026-10-09; its header has the run date) and copied into [`CASE_STUDY.md`](https://github.com/pgarrett-ai/InsurePort/blob/main/CASE_STUDY.md) with table ids such as "t08". The evidence for the crash sales comes from `figures/selling_rules.md`, written by `scripts/selling_rules.py`. The comparisons with option quotes (sections 3.3, 5.11 and 5.12) rest on files that cannot be shared, so no script here reproduces them. Formula checks come from the test suite (`tests/`), cited by test name. Figures quoted from books and papers are marked with their reference in section 11. Numbers move when the data refresh.
 
 **Conventions.** Returns are simple decimal returns. CAGR uses calendar days: `(NAV_last / NAV_first) ^ (365.25 / days) - 1`. "bp" means basis points a year. "dCAGR" is the CAGR of the hedged portfolio minus that of the unhedged one. The core is the user's portfolio; a sleeve is the safe haven added to it; w is the sleeve's share of the portfolio.
 
@@ -136,7 +136,7 @@ Each series is cached as one parquet file at `{INSUREPORT_DATA_DIR}/{source}/{ke
 
 ### 2.8 Known data issues
 
-- **The `^GSPC` open.** It is the 9:30 index print, a stale proxy for Cboe's settlement value: it equals the previous close on 60-96% of days before 2005, 31% in 2005-09, 10% in 2010-15 and none from 2016 (`data.load_market`). On 175 of the 312 PPUT roll days from 1990 to 2015 it equals the previous close, and on 0 of the 129 later ones (`figures/validation_table.md`).
+- **The `^GSPC` open.** It is the 9:30 index print, a stale proxy for Cboe's settlement value: it equals the previous close on 60-96% of days before 2005, 31% in 2005-09, 10% in 2010-15 and none from 2016 (`data.load_market`). On 175 of the 312 PPUT roll days from 1990 to 2015 it equals the previous close, and on 0 of the 132 later ones (`figures/validation_table.md`).
 - **One-day glitches.** Yahoo's 2019-07-03 `^SP500TR` print gives q = 0.0144 against about 0.020 around it; q is a one-day estimate and shows such glitches. Cboe's PPUT3M file prints 111.35 on 2004-05-04 between 99.86 and 100.15: the spike reverses the next day and stays in the series, where it adds to the index's daily volatility (cs_09).
 - **Cboe file breaks.** Cboe's CLL file steps -19.8% on 2009-10-16 with the S&P 500 down 0.8%, and holds likely bad put marks on 2020-02-28 and 2020-03-02 (section 5.2). Forward-filled Cboe gaps would read as unchanged prints; the validation drops them.
 - **SKEW methodology.** Cboe announced in 2025 that it would change the SKEW calculation [Cboe 2025]. The tool uses the published series as it is.
@@ -179,36 +179,34 @@ Cboe defines SKEW = 100 - 10 S, with S the risk-neutral skewness of 30-day S&P 5
 
 ```text
 gamma = max(SKEW - 100, 0) / 10                    (= -S when skew is negative)
-c     = m * 0.263 * (gamma / 4.919) ^ beta         (c = 0 when gamma = 0)
-defaults: m = SKEW_MULT = 1, beta = SKEW_BETA = 0.5
+c     = m * 0.30 * (gamma / 4.919) ^ beta          (c = 0 when gamma = 0)
+defaults: m = SKEW_MULT = 1, beta = SKEW_BETA = 0.25
 ```
 
-The slope is anchored to an observed smile. On the 2026-10-08 close, the Cboe delayed XSP chain fitted IV / vs = 0.968 + 0.263 z across four expiries (R^2 0.998, linear out to z of about 12), with SKEW at 149.19 (gamma 4.919) [Cboe XSP chain]. At m = 1 the model reproduces that slope exactly on that day (`test_skew_slope_anchored_and_damped`). The live endpoint serves only the current session, so the committed traces of that day are `pricing.SLOPE_REF` (0.263), `pricing.GAMMA_REF` (4.919), and the pillar volatilities and four 30% out-of-the-money put mids in `test_xsp_quotes_anchor_loosely`.
+The slope, its exponent and the at-the-money level of section 3.5 are fitted to end-of-day quotes of options on SPY, the S&P 500 ETF: 1.5 million quotes on 902 days (every fifth trading day of 2008 to 2025), with a loss on log prices that gives every year, tenor and depth the same weight. Fitted on 2008-16 alone, the model prices 2017-25 with a root-mean-square log error of 0.28; fitted on 2017-25 it prices 2008-16 with 0.25, as good as a fit on the years it is scored on. `test_smile_matches_real_quotes` holds the median smile of five SKEW levels to within 0.08 of the variance-swap level. SPY options can be exercised early and the model's cannot. On a tree at a 5% rate and 77 days that right is worth 0.4% of the price of a put 30% out of the money and 1.7% at 5% out of the money, and next to nothing at rates near zero.
 
-beta sets how the slope moves with SKEW. beta = 1 is the first-order Gram-Charlier rule c proportional to gamma [Backus, Foresi and Wu 2004], which makes the whole smile slope proportional to SKEW - 100. beta = 0 is a constant wing. The default 0.5 is in between: at the 1990-2026 average SKEW of about 122 (gamma about 2.2) it gives c of about 0.176. The proportional rule made the deep wing collapse in moderate-SKEW years: at SKEW 126, with the 2026-10-08 volatilities, the 84-day 30% out-of-the-money put costs 0.035% of spot at beta 0.5, 0.104% at beta 0 and 0.009% under the earlier rule c = 0.3 gamma / 6 (measured on the inputs of `test_xsp_quotes_anchor_loosely` and recorded in its docstring; the test asserts only that the beta 0.5 price lies between 0.02% and 0.08%). One chain cannot estimate beta, so it is a disclosed assumption; the case study sweeps it over {0, 0.5, 1}.
+The model used before took its slope (0.263) from one chain, the 2026-10-08 close, and assumed beta = 0.5. Its error on the same quotes is 0.65, and at a normal SKEW it priced puts 30% out of the money at less than half their market price. beta = 1 is the first-order Gram-Charlier rule, c proportional to gamma [Backus, Foresi and Wu 2004]; beta = 0 is a constant wing. The quotes sit near the second: at five standard deviations the slope is 0.23 at SKEW 113 and 0.30 at SKEW 147, in calm markets and in crashes alike. The case study sweeps beta over {0, 0.25, 0.5}.
+
+The SPY quotes come from a public copy of a vendor file whose redistribution terms are unclear, so they are not in this repository and the app does not use them. Only the fitted numbers are. Section 5.12 has a check against a second source.
 
 ### 3.4 The smile
 
 ```text
 F  = S e^((r - q) T),   k = ln(K / F),   z = -k / (sigma0 sqrt T)     (z > 0 for out-of-the-money puts)
-sigma(K, T) = nu * sigma0 * max(1 + c * min(z+, z_cap) - (c/2) * z-, 0.5)
+sigma(K, T) = nu * max(sigma0 * (1 + c * min(z, z_cap)), min(0.67 * vs, sigma0))
 ```
 
-z+ and z- are the positive and negative parts of z. The put wing is linear in z with slope c; the call wing has half that slope (an assumption; the CLL replica's short calls are its only check) and a floor at half the at-the-money level. `z_cap` (default infinity) flattens the put wing beyond z_cap standard deviations; it is a sensitivity knob. `nu` (default 1) scales the whole smile: 1 prices at the variance-swap level, below 1 prices the premium out. At fixed K/F the wing's implied volatility falls with tenor in contango, as on the real chain: at K/S 0.70 the market's IV fell from 0.478 to 0.366 over 29 to 84 days and the model's from 0.478 to 0.367 (recorded in the docstring of `test_xsp_quotes_anchor_loosely`).
+One straight line in z runs from the calls through the money to the deepest put. On the call side it stops at a floor of 0.67 times the variance-swap level. `z_cap` (default infinity) flattens the put wing beyond z_cap standard deviations; the quotes show no such flattening out to about 11, so it is a sensitivity knob only. `nu` (default 1) scales the whole smile: 1 prices at the variance-swap level, below 1 prices the premium out. At fixed K/F the wing's implied volatility falls with tenor in contango, as on a real chain (`test_wing_iv_falls_with_tenor_in_contango`).
 
-### 3.5 Normalization
+### 3.5 The at-the-money level
 
-The at-the-money level sigma0 is set so that the smile's mean variance, for z drawn from N(0, 1), equals the variance-swap variance:
+The variance swap pays for the whole smile, wing included, so the steeper the smile, the lower its middle:
 
 ```text
-sigma0 = vs / sqrt(A_f(c, z_cap))
-A(c)   = E[(1 + c z+ - (c/2) z-)^2] = 1 + c / sqrt(2 pi) + (5/8) c^2      (A(0.5) = 1.355721)
-A_f    = A(c) + floor + cap, with truncated-normal moments, a = -1/c, b = z_cap, Q = 1 - Phi(b):
-floor  = 0.25 Phi(a) - [Phi(a) - c phi(a) + (c^2/4)(Phi(a) - a phi(a))]
-cap    = 2c (b Q - phi(b)) + c^2 ((b^2 - 1) Q - b phi(b))                  (0 when z_cap is infinite)
+sigma0 = vs / sqrt(1 + 0.145 gamma)            (0.92 vs at SKEW 113, 0.77 vs at SKEW 147)
 ```
 
-The closed form matches numerical integration to a relative 1e-9 (`test_floored_smile_factor_closed_form`), and the full smile satisfies E[sigma(z)^2] = (nu vs)^2 wherever Lee's bound is slack (`test_smile_is_variance_swap_consistent`).
+The 0.145 is fitted with the slope. At SKEW 100 the smile is flat at vs (`test_flat_smile_at_skew_100`).
 
 ### 3.6 The slope cap
 
@@ -218,7 +216,7 @@ A linear wing that is too steep makes a lower-strike put worth more than a highe
 dP/dK = e^(-rT) [N(-d2) - nu c phi(d2)] >= 0   iff   R(d2) = N(-d2) / phi(d2) >= nu c
 ```
 
-R is the Mills ratio. `pricing._max_slope` finds, for s = sigma0 sqrt T, the steepest slope c_max(nu, s) that keeps this true at every z on the wing (for example c_max(1, s) = 0.186, 0.517 and 1.255 at s = 0.003, 0.05 and 0.4). Because sigma0 itself depends on c, the cap is the fixed point c* = c_max(nu, sigma0(c*) sqrt T). A second cap, `(1 - 1e-6)^2 / (2 nu^2 vs sqrt T)`, keeps Lee's far root real (section 3.7). The smile uses `min(c, caps)`. The cap tightens as T falls, so a far out-of-the-money put still decays to zero at expiry. It does not depend on SKEW, so the cap never makes a far out-of-the-money put cheaper as SKEW rises (checked for the 25% out-of-the-money 61-day put at m = 1 and 2, `test_far_put_non_decreasing_in_skew`). Near-money puts do get cheaper as SKEW rises, because a steeper slope lowers sigma0 through the normalization (section 3.5). Where it binds, the whole smile flattens and nu moves the slope as well as the level. Put mids are tested non-decreasing in strike over a grid of 6 tenors, 3 volatilities, 4 SKEW levels, 3 slope settings, 3 values of nu and two wing settings (`test_put_mids_non_decreasing_in_strike`).
+R is the Mills ratio. `pricing._max_slope` finds, for s = sigma0 sqrt T, the steepest slope c_max(nu, s) that keeps this true at every z on the wing (for example c_max(1, s) = 0.186, 0.517 and 1.255 at s = 0.003, 0.05 and 0.4). A second cap, `(1 - 1e-6)^2 / (2 nu^2 sigma0 sqrt T)`, keeps Lee's far root real (section 3.7). The smile uses `min(c, caps)`. The cap tightens as T falls, so a far out-of-the-money put still decays to zero at expiry. A higher SKEW steepens the wing and lowers the middle of the smile. For the 25% out-of-the-money 61-day put the wing wins and the price never falls as SKEW rises (`test_far_put_non_decreasing_in_skew`); near the money, and where the cap binds, it can fall. Put mids are tested non-decreasing in strike over a grid of 6 tenors, 3 volatilities, 4 SKEW levels, 3 slope settings, 3 values of nu and two wing settings (`test_put_mids_non_decreasing_in_strike`).
 
 ### 3.7 Lee's bound on the far wing
 
@@ -239,11 +237,11 @@ Options open at the ask (long) or the bid (short), close at the bid or the ask b
 
 ### 3.10 Limits of the pricer
 
-- **No butterfly (convexity) check.** The deep linear wing implies a negative density once c z is large. At vs 0.15, SKEW 183 and 30 days, the wing turns concave in strike from z of about 33 (K/S below 0.28), and the 0.15 / 0.20 / 0.25 x spot put butterfly costs -0.0026 per 1,000 of spot (`test_deep_linear_wing_breaks_convexity`). The slope of put prices in strike also drops where the smile's slope jumps: at Lee's far root and at a finite z_cap, where the flat wing meets the linear one.
-- **A first-order smile.** One slope parameter, linear wings and a floor, in the spirit of a first-order Gram-Charlier expansion. No curvature, no second far-wing slope, no SVI fit. The call-wing slope is assumed to be half the put slope.
-- **One anchor day.** The slope comes from one calm day of real quotes (VIX near 15). There are no real far-wing quotes from high-volatility regimes in the record. On that day the model's 30% out-of-the-money put mids were within about 5% of the market's at 29 to 84 days (market / model 0.96, 1.05, 1.04, 1.00, printed by `test_xsp_quotes_anchor_loosely`, which asserts only that each is within 2x). The earlier pricer (slope c = 0.3 gamma / 6, wing flat past three standard deviations) had priced the same puts about 64,000, 314, 11.6 and 5.8 times too cheap (the test's docstring).
-- **Far-wing dependence.** The near-money validation cannot see the far wing: moving z_cap from infinity to 3 changes the PPUT replica's out-of-sample dCAGR from -1.683% to -1.687% (`figures/validation_table.md`). Far out-of-the-money results move a lot. One assumption at a time, the *Dao* preset's dCAGR at a 0.50% weight on the S&P 500 core is -85 bp at the defaults, +404, +258 and +36 bp with the wing flat past 2.5, 3 and 4 standard deviations, and -331 and +246 bp at beta 0 and 1; the Universa-style sleeve at 3.33% moves from -172 bp to -19, -86 and -158 bp with the flat wings and to -216 and -66 bp at beta 0 and 1 (case study t08). The wing flat past three standard deviations (z_cap = 3, on today's slope) is still a sensitivity knob and the verdict's wing robustness check (section 8.3).
-- **The SKEW sensitivity (beta)** is an assumption (section 3.3).
+- **No butterfly (convexity) check.** The deep linear wing implies a negative density far enough out. At vs 0.15, SKEW 183 and 30 days, put prices turn concave in strike below about a third of spot, and the 0.15 / 0.20 / 0.25 x spot put butterfly costs -0.0029 per 1,000 of spot (`test_deep_linear_wing_breaks_convexity`). The slope of put prices in strike also drops where the smile's slope jumps: at Lee's far root and at a finite z_cap, where the flat wing meets the linear one.
+- **A first-order smile.** One straight line in standard deviations and a floor under the calls: no curvature, no second far-wing slope, no SVI fit.
+- **Quotes from 2008 on.** The smile is fitted to S&P 500 ETF quotes of 2008 to 2025 and used on every date from 1990. For 1990 to 2007 it assumes that VIX and SKEW described the smile as they do now. No option quotes of those years stand behind it.
+- **Far puts hang on the slope.** The three Cboe indices sit 5% to 10% out of the money and say nothing about it. At three quarters of the slope a 77-day put 30% out of the money costs a third as much (the median purchase day since 1990), at 1.1 times it costs 1.4 times as much, at 1.25 times more than double. So does the result: the Universa-style sleeve at 3.33% goes from -113 bp to +65 at three quarters and -158 at 1.25 times, the *Dao* preset at 0.50% from -303 to +2 and -360 (case study t08). The quotes leave little of that range open. The yearly medians of section 5.12, 0.80 to 1.17 times the market's price, are what a slope 5% flatter to 4% steeper would give in a calm market.
+- **The SKEW exponent (beta)** is fitted too (section 3.3). At beta 0 and 0.5 the Universa-style sleeve reads -149 and -20 bp.
 - **Back-filled pillars.** Before 2006 the three-month to one-year volatilities are regression estimates from VIX (section 2.5).
 - **No premium adjustment.** nu = 1 prices at the market's own variance-swap level, which already contains the volatility risk premium; nu below 1 is the counterfactual of cheaper insurance.
 
@@ -255,7 +253,7 @@ Every safe haven is a daily simple-return series per unit of sleeve capital, on 
 
 ### 4.2 Option sleeves: state and accounting
 
-`sleeves.option_sleeve` holds cash C, stock A (overlay mode only) and option legs with signed quantities n_j in index units:
+`sleeves.option_sleeve` holds cash C, stock A (overlays, and in a premium sleeve the money of a crash sale, section 4.3) and option legs with signed quantities n_j in index units:
 
 ```text
 NAV = A + C + sum_j n_j mid_j
@@ -268,15 +266,18 @@ At each roll the package is opened with unit cost u = sum_j qty_j fill_j (ask fo
 premium mode:  B = premium_frac * C                       (budget base "cash")
                B = min(premium_frac * base, C)            (budget base "anchor": base = the sleeve's NAV at the last anchor date)
                N = B / u,   n_j = qty_j N,   C = C - B
+               (premium_frac / buys_per_month at each purchase, section 4.3)
 overlay mode:  A = (A + C) / (1 + coverage * u / S),   C = 0
                N = coverage * A / S,   n_j = qty_j N        (the premium is financed by selling stock)
 ```
 
 Premium mode is a cash sleeve that spends a budget on options each roll (Universa-style tail hedges, put spreads). Overlay mode holds the underlying plus options on coverage times its value (protective put, collar, the Cboe replicas). A leg held over a roll keeps its contracts while the stock is resized, so a collar's three-month put drifts a few percent from the stock it covers until its own roll. New legs are booked at cost, so the spread shows up in the next day's return. If a sleeve's NAV falls to 1e-12 of its value at the previous event, the day's return is -100% exactly and the sleeve restarts from unit capital; the portfolio engine refills it at its next rebalance. Output columns: `ret`, `event`, `premium_paid` (budget over NAV on event days), `coverage` (long option notional over NAV) and `fallback_quotes`.
 
-### 4.3 Events: rolls, monetization, harvests
+### 4.3 Events: rolls, weekly purchases, crash sales, monetization, harvests
 
 - **Rolls.** The third Friday of each month, snapped back to the last trading day on or before it (Good Friday 2019-04-19 rolls on 2019-04-18, `test_third_friday_and_roll_dates`), or the first trading day of each month (`roll_when="month_start"`, Universa's rule). `roll_every_months` keeps every N-th roll; `offset_bdays` moves every roll k trading days later (the roll-offset sweep). At a roll the legs due close, expiring legs settle, and the new package opens at the close.
+- **Weekly purchases.** `buys_per_month = b` splits each month's purchase into b equal parts, `21 // b` trading days apart, each with its own strike, expiry and sale date, as a run with that offset would have it. The Universa-style presets, the put spread, the protective put and the collar buy four times a month. A sleeve that budgets a share of its cash (the *Dao* preset) is not split: each purchase would spend a share of what the one before it left. With one purchase a month the result hangs on which day of the month it is: across four choices of day the Universa-style sleeve's change in growth runs from -145 to -85 bp a year (-209 to -121 without crash sales), against -118 to -108 with four purchases a month. No more than five purchases a month leave a day to move, so the roll-offset sweep moves the calendar by a quarter, a half and three quarters of the gap between two purchases (`catalog.roll_offsets`: 1, 2 and 3 days at four a month, 5, 10 and 15 at one).
+- **Crash sales.** `sell_from = s` sells each put in five equal parts on the way to its strike: a fifth at the first close at or below each of the levels S_open - x (S_open - K), with x evenly spaced from s to 1. At the preset's s = 0.5 a put struck 30% below the index is sold in fifths once the index is 15%, 18.75%, 22.5%, 26.25% and 30% below its level on the purchase day. What is left is sold on its scheduled day. The money buys the sleeve's `underlying`, the user's own portfolio in the catalog, and goes back to cash at the portfolio's next reset (in a sleeve without a year-end harvest, at the first roll after it). A sale is no event: the portfolio is not reset that day. `sell_lag` makes every sale that many trading days late. Section 5.11 has the evidence for the rule.
 - **Monetization.** With `monetize_mult = M` set, on the first day the long legs are worth at least M times what the package cost (its net debit, or the long legs' cost when the package was a net credit, as a collar is), every leg is sold at the bid / bought back at the ask and the same legs reopen that day at new strikes. It is off in every preset; the app can switch it on.
 - **Harvests.** With `harvest_at_anchor`, every anchor date (the portfolio's rebalance date) sells all held legs into cash, so the next year's budget is set on T-bills, not on put marks that decay before they are sold.
 
@@ -286,11 +287,11 @@ A leg is set either by moneyness, K = S_ref (1 - otm) for puts and S_ref (1 + ot
 
 ### 4.5 Ladders
 
-A spec can hold several legs with different tenors, holding periods and opening frequencies (`every_months`). The Universa-style preset buys one tranche a month and holds each for two rolls, so about two tranches are live; the collar holds a quarterly put and a monthly short call; the TAIL proxy splits each month's purchase into a 75% and a 25% leg with different exits. When an overlay's holding period is edited in the app, the leg is bought again as it closes, so its coverage stays the one entered; a premium sleeve keeps its monthly ladder.
+A spec can hold several legs with different tenors, holding periods and opening frequencies (`every_months`). The Universa-style preset buys a quarter of a month's puts each week and holds each for two rolls, so about eight purchases are live; the collar holds a quarterly put and a monthly short call; the TAIL proxy splits each month's purchase into a 75% and a 25% leg with different exits. When an overlay's holding period is edited in the app, the leg is bought again as it closes, so its coverage stays the one entered; a premium sleeve keeps its monthly ladder.
 
 ### 4.6 Pricing from a real chain
 
-Given a canonical chain (section 2.9), every opening leg snaps to a listed contract (`chains.select_contract`): the nearest listed SPX expiration on or after the target third Friday, then for puts the largest listed strike at or below the target (for calls the smallest at or above). If nothing is listed, or the listing found would expire before the leg's scheduled close, the leg keeps the model's strike and expiry. Opens, marks and closes take the chain's quotes; a leg-day with no quote is priced by the model and counted in `fallback_quotes`, and the app shows on what share of the days the quotes priced every option held. Settlement stays intrinsic. Only the `SPX` root is used. Where the vendor marks weeklies (historicaloptiondata's `W` flag, an ALLSPX or DataShop root), `SPXW` weeklies are ignored. ORATS and IvyDB files carry no root, so their weeklies, the PM-settled third-Friday `SPXW` included, are read as `SPX` and can be opened or quoted in place of the AM monthly.
+Given a canonical chain (section 2.9), every opening leg snaps to a listed contract (`chains.select_contract`): the nearest listed SPX expiration on or after the target third Friday (for the later weekly purchases of a month, on or after the expiry the model gives them, or they would expire before their own sale), then for puts the largest listed strike at or below the target (for calls the smallest at or above). If nothing is listed, or the listing found would expire before the leg's scheduled close, the leg keeps the model's strike and expiry. Opens, marks and closes take the chain's quotes; a leg-day with no quote is priced by the model and counted in `fallback_quotes`, and the app shows on what share of the days the quotes priced every option held. Settlement stays intrinsic. Only the `SPX` root is used. Where the vendor marks weeklies (historicaloptiondata's `W` flag, an ALLSPX or DataShop root), `SPXW` weeklies are ignored. ORATS and IvyDB files carry no root, so their weeklies, the PM-settled third-Friday `SPXW` included, are read as `SPX` and can be opened or quoted in place of the AM monthly.
 
 ### 4.7 Other sleeves
 
@@ -319,12 +320,12 @@ Cambria's TAIL ETF has traded only since 2017, so the catalog also rebuilds its 
 
 | Key | Archetype | Structure | Weights tried | Portfolio rebalance |
 |---|---|---|---|---|
-| `universa_model` | insurance | On the first trading day of each month, a tranche of 30% out-of-the-money SPX puts on the third monthly expiry (about 11 weeks), sold two rolls later with 14 to 18 days left (11 when the month opens on a Friday market holiday). Budget: 6% of the sleeve's year-end NAV a month, 0.20% of portfolio NAV at w = 3.33%. Year-end harvest into T-bills. No profit-taking trigger. | 0.25% to 6% in 0.25% steps, and 3.33% | year-end |
+| `universa_model` | insurance | Four times a month, from the month's first trading day, a quarter of the month's 30% out-of-the-money SPX puts on the third monthly expiry (70 to 85 days), sold two rolls later with 11 to 23 days left. Budget: 6% of the sleeve's year-end NAV a month, 0.20% of portfolio NAV at w = 3.33%. Crash sales in fifths from half-way to the strike (section 4.3). Year-end harvest into T-bills. | 0.25% to 6% in 0.25% steps, and 3.33% | year-end |
 | `universa_2023` | insurance | The same sleeve at 98/2 (display preset) | 2% | quarter-end |
-| `dao_ch9` (in the app, *Deep OTM puts 99.5/0.5*) | insurance | 2-month SPX puts at \|delta\| 0.005, sold after a month; each roll spends the sleeve's cash and the portfolio resets at each roll (0.5% of NAV a month at w = 0.5%) | 0.05% to 2% | each roll |
-| `put_spread` | insurance | Long 10% / short 25% out-of-the-money puts on `universa_model`'s calendar and budget | as `universa_model` | year-end |
-| `prot_put` | insurance | Overlay: 5% out-of-the-money one-month puts held to expiry, on coverage = the core's downside beta | 5% to 100% | each roll |
-| `collar` | insurance | Overlay: a 3-month 95% put every third month and a one-month 110% call sold monthly, coverage = downside beta | 5% to 100% | each roll |
+| `dao_ch9` (in the app, *Deep OTM puts 99.5/0.5*) | insurance | 2-month SPX puts at \|delta\| 0.005 (36% below the index in the median, 27% to 47% in four cases of five), bought once a month and sold after a month, never earlier; each roll spends the sleeve's cash and the portfolio resets at each roll (0.5% of NAV a month at w = 0.5%) | 0.05% to 2% | each roll |
+| `put_spread` | insurance | Long 10% / short 25% out-of-the-money puts on `universa_model`'s calendar and budget, no crash sales | as `universa_model` | year-end |
+| `prot_put` | insurance | Overlay: 5% out-of-the-money one-month puts, a quarter bought each week, held to expiry, on coverage = the core's downside beta | 5% to 100% | each roll |
+| `collar` | insurance | Overlay: a 3-month 95% put every third month and a one-month 110% call sold monthly, both in four weekly parts, coverage = downside beta | 5% to 100% | each roll |
 | `pput_idx`, `pput3m_idx`, `cll_idx`, `vxth_idx` | insurance | Cboe index levels | 5% to 100% | year-end |
 | `tail` | insurance | Cambria TAIL ETF | 5% to 100% | year-end |
 | `tail_proxy` | insurance | Section 4.8 | 5% to 100% | year-end |
@@ -339,14 +340,16 @@ Model-priced presets fill at mid plus or minus a half-spread of max(0.04 x mid, 
 ### 4.10 Limits of the sleeves
 
 - Strikes snap to a fixed 5-point grid; real listings step 5, 10 or 25 points by level and tenor.
+- On a chain that lists only monthlies, three of the four weekly purchases take puts one to four weeks longer than the model's.
 - A leg past settlement sits at its intrinsic value, without interest, until its roll, when a month is missing from the data or a chain-priced leg is rolled with a positive offset.
 - Sleeve returns are stored as doubles. Under a flat or nearly flat far wing, a far out-of-the-money put held to expiry by a sleeve that spends almost all its cash can mark below 1e-16 of the previous day, so the return rounds to -100% and an expiry-week payoff is lost (`test_expiry_week_payoff_is_lost_to_return_rounding`). The default linear wing keeps such marks alive, and no premium preset holds its puts to expiry.
-- On a monetization day only the option legs pay a spread.
+- On a monetization day only the option legs pay a spread, and so does a crash sale: buying the portfolio with its money is free of cost.
+- Crash sales are marked and filled at the close that triggers them. `sell_lag` prices a slower desk.
 - A day with unusable pricing inputs prices every leg at its own spot with the last usable volatilities, SKEW and rates, and is counted in `fallback_quotes`.
 
 ## 5. Validation
 
-The option pricer is validated, not fitted, against three Cboe strategy indices built from real SPX option prices. The tolerances were written down before the first out-of-sample run and have not been changed since.
+The option pricer is fitted to option quotes (section 3.3) and checked against three Cboe strategy indices it was not fitted to, built from real SPX option prices. The tolerances were written down before the first run and have not been changed since.
 
 ### 5.1 Targets and replicas
 
@@ -375,73 +378,114 @@ An index level equal to the one before it is a stale print and is dropped. Cboe'
 
 ### 5.3 Pre-registered tolerances and windows
 
-| Target | Out-of-sample window | TE | abs(dCAGR) | Hedge-P&L corr |
+| Target | Window | TE | abs(dCAGR) | Hedge-P&L corr |
 |---|---|---|---|---|
 | PPUT | 2016-01-01 on | <= 1.5% a year | <= 0.50% a year | >= 0.90 |
 | PPUT3M | 2016-01-01 on | <= 2.0% | <= 0.75% | >= 0.85 |
 | CLL | 2008-08-26 on (all of Cboe's file) | <= 2.5% | <= 1.00% | >= 0.85 |
 
-A target passes only if all three hold (`replicate.TOLERANCE`, `replicate.WINDOWS`). The training window is 1990 to 2015 (`replicate.TRAIN_END`). A failure triggers a prominent note in the README, and the app's sidebar shows the validation result (PASS or FAIL per target) on every page but the Overview, which states the failure in its text.
+A target passes only if all three hold (`replicate.TOLERANCE`, `replicate.WINDOWS`). The windows date from a version that was to be fitted on 1990 to 2015 (`replicate.TRAIN_END`). The pricer is now fitted to ETF option quotes of 2008 to 2025, so the dates overlap, but no level of the three indices goes into any fitted number. A failure triggers a prominent note in the README. The app shows how many targets pass, in the sidebar and on the Overview, with the result per target behind the info button.
 
 ### 5.4 What is fitted, and what is not
 
-Nothing is fitted on the out-of-sample windows. The slope scale m is not fitted at all: it is anchored to the observed chain (section 3.3). Earlier versions fitted the old rule's m (c = m gamma / 6, a different scale from the m below) to PPUT's 1990-2015 level. It moved from 0.3 to 0.2 with the Cboe conventions and to 0.05 under a CAGR-matching rule, so the level cannot identify it from closing data, and the Cboe replicas now validate the pricer and do not calibrate it. For information, `scripts/calibrate.py` prints how PPUT 1990-2015 responds to m (beta 0.5, Cboe conventions and fill):
+The smile's slope, its SKEW exponent and its at-the-money level are fitted to the ETF option quotes. The Cboe indices fit nothing: they check the pricer and do not calibrate it. Earlier versions fitted a slope to PPUT's 1990-2015 level, which moved with every change in fill and settlement convention, so that level cannot identify it from closing data. For information, `scripts/calibrate.py` prints how PPUT 1990-2015 responds to the slope scale m (Cboe conventions and fill):
 
 | m | 0.5 | 0.75 | 1.0 (committed) | 1.25 | 1.5 |
 |---|---|---|---|---|---|
-| Training TE | 2.08% | 2.03% | 1.97% | 1.92% | 1.87% |
-| Training dCAGR | -0.66% | -1.12% | -1.59% | -2.06% | -2.53% |
+| TE | 1.97% | 1.92% | 1.86% | 1.82% | 1.77% |
+| dCAGR | +0.52% | -0.38% | -1.32% | -2.32% | -3.34% |
 
-TE barely moves while the level moves a lot, and PPUT's level would pull m to the low edge of the grid. For a 30-day option the slope cap binds on none of the training days at any of these m (`replicate.calibrate_skew`'s `cap_share`, printed by `scripts/calibrate.py`). The cap tightens as expiry nears, so it binds on some days close to expiry, mostly at the larger m. Masking the 175 stale roll-day opens of 1990-2015 (section 2.8), so those rolls strike and settle at their own close, changes the training TE at m = 1 from 1.97% to 1.74% and the dCAGR from -1.59% to -1.22%; the stale opens are kept and disclosed (`figures/validation_table.md`).
+TE barely moves while the level moves a lot. For a 30-day option the slope cap binds on none of the days up to m = 1.25 and on 0.7% of them at 1.5 (`replicate.calibrate_skew`'s `cap_share`).
 
-### 5.5 Out-of-sample results
+At m = 1 the replica trails PPUT by 1.32 points a year over 1990-2015, nearly all of it Cboe's back-test. Masking the 175 stale roll-day opens (section 2.8), so those rolls strike and settle at their own close, leaves 0.99 (TE 1.66%), and mid fills on top of that leave 0.54. So before 2016 the model's near-the-money puts look dear by half a point to a point a year at full coverage, and the protective-put and collar results of those years are on the cautious side.
 
-At m = 1, beta = 0.5, nu = 1, h = 0, z_cap infinite, Cboe conventions and fill (`figures/validation_table.md`, which also holds the z_cap = 3 rows summarized in section 3.10):
+### 5.5 Results
+
+At m = 1, beta = 0.25, nu = 1, h = 0, z_cap infinite, Cboe conventions and fill (`figures/validation_table.md`):
 
 | Target | Window (monthly returns) | Months | TE | TE ex bad months | dCAGR | Corr | dMaxDD | TE roll / non-roll days | Result |
 |---|---|---|---|---|---|---|---|---|---|
-| PPUT | 2016-01 to 2026-10 | 130 | 1.191% | 1.191% | -1.683% | 0.981 | +0.95% | 3.99% / 1.29% | FAIL (dCAGR) |
-| PPUT3M | 2016-01 to 2026-10 | 130 | 0.916% | 0.916% | -1.329% | 0.981 | -0.48% | 3.00% / 2.33% | FAIL (dCAGR) |
-| CLL | 2008-09 to 2026-10 | 218 | 3.593% | 2.769% | -0.706% | 0.947 | +5.29% | 5.79% / 3.90% | FAIL (TE) |
+| PPUT | 2016-01 to 2026-12 | 132 | 1.074% | 1.074% | -0.198% | 0.985 | +1.78% | 4.03% / 1.13% | PASS |
+| PPUT3M | 2016-01 to 2026-12 | 132 | 0.736% | 0.736% | -0.294% | 0.988 | -0.14% | 2.97% / 2.32% | PASS |
+| CLL | 2008-09 to 2026-12 | 220 | 3.180% | 2.411% | -0.016% | 0.959 | +5.10% | 5.62% / 3.71% | FAIL (TE) |
 
 Informational rows, not part of the gate:
 
 | Target | Window | Months | TE | TE ex bad months | dCAGR | Corr | Result |
 |---|---|---|---|---|---|---|---|
-| PPUT3M 2004-2015 (inside the training period) | 2004-04 to 2015-12 | 141 | 0.859% | 0.859% | -0.333% | 0.988 | PASS |
-| CLL after the 2009-10-16 file break | 2009-11 to 2026-10 | 204 | 2.829% | 1.540% | -1.634% | 0.915 | FAIL (TE, dCAGR) |
+| PPUT3M 2004-2015 | 2004-04 to 2015-12 | 141 | 0.737% | 0.737% | -0.020% | 0.992 | PASS |
+| CLL after the 2009-10-16 file break | 2009-11 to 2026-12 | 206 | 2.473% | 1.222% | -0.601% | 0.936 | PASS |
+
+The previous smile, anchored to one day of quotes, failed all three: PPUT and PPUT3M on level (-1.68 and -1.33 points a year), CLL on tracking error.
 
 ### 5.6 Roll days against other days
 
-The replicas open their options at the close, while Cboe fills at an 11:30 VWAP and settles at the morning's SOQ, so the timing error lands on roll days. PPUT's tracking error is 3.99% a year on days whose return spans a roll against 1.29% on the others; PPUT3M's 3.00% against 2.33%; CLL's 5.79% against 3.90% (table above).
+The replicas open their options at the close, while Cboe fills at an 11:30 VWAP and settles at the morning's SOQ, so the timing error lands on roll days. PPUT's tracking error is 4.03% a year on days whose return spans a roll against 1.13% on the others; PPUT3M's 2.97% against 2.32%; CLL's 5.62% against 3.71% (table above).
 
 ### 5.7 What the conventions changed
 
-`scripts/calibrate.py` also prints the validation under naive conventions (strikes at exactly 0.95 / 0.90 / 1.10 x the close, settlement at the close, mid fills) and under the earlier slope rule c = 0.3 gamma / 6. With the committed slope and z_cap infinite, the naive conventions give PPUT a TE of 1.78% (6.10% on roll days) and a dCAGR of -0.90%. Cboe's published conventions cut PPUT's TE by about a third, to 1.19% (3.99% on roll days), and widen the level gap to -1.68%. Under the naive conventions PPUT3M passes under both slopes. PPUT fails on tracking error alone under the old slope (dCAGR -0.42%), and on both tracking error and dCAGR (-0.90%) under the committed one. The naive conventions are not Cboe's rules, so they are not the gate. The conventions were taken from Cboe's methodology documents, not chosen from these results.
+`scripts/calibrate.py` also prints the validation under naive conventions (strikes at exactly 0.95 / 0.90 / 1.10 x the close, settlement at the close, mid fills). There all three fail: PPUT with a TE of 2.09% (6.82% on roll days) and a dCAGR of +0.85%, PPUT3M with a dCAGR of +0.78%, CLL with a TE of 2.66%. Cboe's published conventions halve PPUT's TE. The naive conventions are not Cboe's rules, so they are not the gate. The conventions were taken from Cboe's methodology documents, not chosen from these results. Mid fills in place of Cboe's fill change nothing for PPUT and PPUT3M after 2015, where the two are the same, and move CLL's dCAGR from -0.02% to +0.13%.
 
 ### 5.8 Back-tested periods
 
-Cboe's index levels before each launch are back-tests, not live index values: PPUT before 2015-08-03, PPUT3M before 2021-08-02, CLL before 2008-09-04, VXTH before 2011-07-29 (`replicate.LAUNCH`; `catalog.LAUNCH` adds VXTH). Nearly all of PPUT's 1990-2015 training window, PPUT3M's out-of-sample window up to August 2021 and the first days of CLL's window are back-test levels. The app hatches these periods in its replication charts, and the evaluation and the Candidates and Stress lab pages add a back-test note to the index candidates.
+Cboe's index levels before each launch are back-tests, not live index values: PPUT before 2015-08-03, PPUT3M before 2021-08-02, CLL before 2008-09-04, VXTH before 2011-07-29 (`replicate.LAUNCH`; `catalog.LAUNCH` adds VXTH). Nearly all of PPUT's 1990-2015 history, PPUT3M's window up to August 2021 and the first days of CLL's window are back-test levels. The app hatches these periods in its replication charts, and the evaluation and the Candidates and Stress lab pages add a back-test note to the index candidates.
 
 ### 5.9 What passed, what did not, and what it means
 
-- **Tracking passes.** PPUT and PPUT3M track their indices within tolerance (TE 1.19% and 0.92%, correlation 0.981 for both). The model reproduces how protective puts move with the market.
-- **Level fails.** The replicas' CAGR trails PPUT by 1.68 and PPUT3M by 1.33 points a year at 100% notional coverage. The model's 5-10% out-of-the-money one- to three-month puts cost more than Cboe's VWAP fills. Fitting m to that level (the grid's low edge) would contradict the observed smile, so the gap is attributed to fill and settlement conventions closing data cannot reproduce. Consequence: protective-put and collar backtests are conservative, because their puts cost more in the model than in the indices.
-- **CLL fails on tracking error** (3.59%, 2.77% without the two bad-mark months), while its level gap (-0.71%) and correlation (0.947) are inside tolerance. After the 2009 file break it still fails (TE 2.83%, dCAGR -1.63%).
-- **The far wing is not validated by any free index.** PPUT and PPUT3M sit 5% and 10% out of the money; the Universa-style and *Dao* presets buy puts 25-35% out. Their prices rest on the one-day chain anchor and on the beta and wing-shape assumptions, and section 3.10 shows the *Dao* verdict changing sign with them. Every far out-of-the-money result is therefore reported as "under model prices", next to its sensitivity sweep, and a real end-of-day chain (section 2.9) is the way to settle it.
+- **PPUT and PPUT3M pass** on all three tests: tracking error 1.07% and 0.74%, 0.20 and 0.29 points of growth a year under the index at 100% coverage, correlation 0.985 and 0.988. The model reproduces what one- to three-month puts 5% to 10% out of the money cost and pay.
+- **CLL fails on tracking error** (3.18%, 2.41% without the two bad-mark months), with its level (-0.02 points a year) and correlation (0.959) inside tolerance. After the 2009 file break it passes (2.47%, -0.60, 0.936).
+- **No free index checks the far wing.** The Universa-style and *Dao* presets buy puts 30% and more out of the money. Their prices rest on the ETF option quotes of 2008 to 2025, on a second source from 2010 (section 5.12), and before 2008 on the assumption that the smile followed VIX and SKEW as it does now. Every far out-of-the-money result is reported as "under model prices", next to its sensitivity sweep. A purchased end-of-day chain (section 2.9) replaces the model on the dates it covers.
 
 ### 5.10 Known-answer checks (informational)
 
-Universa has published figures for its 96.67 / 3.33 model portfolio [Universa 2020]. They are self-reported, hypothetical and window-dependent, so they are never fitted; `catalog.universa_checks` compares them with the `universa_model` sleeve at 3.33% on the S&P 500 TR core (case study t09b):
+Universa's April 2020 letter gives figures for its 96.67 / 3.33 model portfolio [Universa 2020]. They are self-reported, hypothetical and window-dependent, so they are never fitted; `catalog.universa_checks` compares them with the `universa_model` sleeve at 3.33% on the S&P 500 TR core (case study t09b):
 
 | Window | Universa reported | InsurePort | S&P 500 |
 |---|---|---|---|
-| March 2020 | +0.40% | -7.31% | -12.35% |
-| Q1 2020 | -6.30% | -11.62% | -19.60% |
-| 2019 sleeve drag (portfolio points) | -1.69% | -2.26% | +31.49% |
-| March to December 2008 | +9.90% | -19.06% | -30.73% |
+| March 2020 | +0.40% | +8.62% | -12.35% |
+| Q1 2020 | -6.30% | +2.78% | -19.60% |
+| 2019 sleeve drag (portfolio points) | -1.69% | -2.14% | +31.49% |
+| March to December 2008 | +9.90% | -22.05% | -30.73% |
+| March 2008 to March 2020, a year | +11.50% | +9.14% | +7.92% |
 
-The model sleeve trails the reported figures in every window.
+The model sleeve does better than the reported one in early 2020 and far worse in 2008. Over the twelve years it adds 1.2 points a year to the S&P 500, against a reported 3.6. Without crash sales it would add 0.5, and sold all at the strike 2.3. The fund's own rules, purchases and fills are not public, so what makes up the rest cannot be settled from outside.
+
+### 5.11 The evidence for crash sales
+
+A put bought before a crash is worth most near the bottom, and the market can be back up before the put's scheduled sale. The preset sells it in fifths from half-way to the strike (section 4.3). The question is whether that helps in crashes the rule was not designed on.
+
+`scripts/selling_rules.py` runs the preset at 3.33% on daily index levels alone, on the S&P 500 from 1929 and on 19 other stock indices (17 foreign ones, the Nasdaq Composite and the Russell 2000), each a portfolio holding that index and puts on it. Options are priced by the model. Only the S&P 500 since 1986 uses a real volatility index (the VIX, and the VXO before 1990). Before that, and on all 19 others even where a local volatility index exists, VIX is estimated from the index's own moves with a fit on the S&P 500 of 1986 to 2007. SKEW is held at its 1990-2007 median wherever Cboe's index does not apply. So it tests the rule on real falls and rebounds, not what puts cost at the time. Change in growth against the index alone, in bp a year (`figures/selling_rules.md` has every market):
+
+| Market | Never early | In fifths | All at the strike | In fifths, a day late |
+|---|---|---|---|---|
+| S&P 500, 1929-2007 (the rule was designed on it) | -174 | -118 | -143 | -131 |
+| S&P 500, 2008-2025 (partly seen) | -81 | +10 | +76 | -50 |
+| 19 other indices, average (not seen) | -142 | -81 | -75 | -105 |
+
+- **It holds up.** The fifths beat never selling early in all 19 of the other indices, by 62 bp a year on average: 63 before 2008 and 64 since.
+- **It leans on a few crashes.** Without 1987, 2008 and 2020 the gain falls from 62 to 35 bp on average over the 19, positive in each. On the S&P 500 it falls from 55 to 31 before 2008 and from 91 to 7 since. The 19 fell in many of the same years, so they are not 19 separate tests.
+- **2008 to 2025 is not a clean test.** The rule was fixed on earlier crashes, but by someone who knew what 2008 and 2020 looked like.
+- **Selling all at the strike** did better since 2008 and in 11 of the 19 indices, and worse on the crashes the rule was designed on. Switching to it now would be choosing on the test.
+- **A day's delay** costs 13 of the 55 bp on 1929-2007 and 24 of the 62 on the other indices (still ahead of never early in 18 of 19), but 60 of the 91 since 2008, where the 2020 market turned fast.
+- **It is not free.** A one-month fall that stops at -20% leaves the portfolio 0.2 to 0.6 points lower than holding every put would (`catalog.shock_pnl`).
+
+Most rules that own fewer puts also raise growth, because these puts lose money in most years, so the rules were also compared at an equal cost in calm years (2.6 points a year). There the fifths add 0.7 points in a crash year of 1929-2007, where never selling early loses 0.8, a random day loses 0.4 and a fixed schedule loses 0.3. On the 19 other indices they beat both everywhere but in Brazil, where the three are level. On the ETF option quotes of 2008-2025 themselves, bid and ask included, two separate programs put never selling early at -77 and -132 bp a year, the fifths at +62 and +33, and the fifths a day late at +7 and -27. The equal-cost comparison and the runs on quotes are not reproduced by a script here.
+
+Buying more cleverly did not show up in the same quotes. Waiting for a cheaper price, with resting orders or on days when options look cheap, did no better than buying at once. Matching the reported 3.6 points a year with these crash sales would take buying the puts a quarter to a third below the quoted ask. The quotes are closing ones, so they cannot say what a desk gets done within the day.
+
+### 5.12 A second source for far puts
+
+A second vendor's end-of-day SPY quotes for 2010 to 2023 (3,488 days) were kept out of the fit. The two vendors agree to within 2 cents on 99% of the far puts, so what follows is the model's error rather than the data's. The model's price over the market's mid, for puts with 45 to 100 days left:
+
+| | 15% to 25% out of the money | 25% to 35% out of the money |
+|---|---|---|
+| Median of all quotes | 0.94 | 0.97 |
+| Lowest yearly median | 0.81 (2017) | 0.80 (2018) |
+| Highest yearly median | 1.15 (2022) | 1.17 (2013) |
+| Median with VIX above 40 | 0.91 | 0.94 |
+| Quotes | 175,984 | 121,659 |
+
+On 37 days of SPX quotes in 2024 and 2025 the medians are 0.98 and 0.90. The model is a few percent cheap on average and a fifth cheap in 2017 and 2018, so what the hedge cost in those years is understated by about as much. Quotes for 2008 and 2009 come from one source only. Like the first set, these files are not in the repository.
 
 ## 6. Backtest engine
 
@@ -507,7 +551,7 @@ The comparison weight `w_twin` is w_cap. When no weight meets the cap, or w_cap 
 
 ### 6.8 Robustness views
 
-Rolling windows (`rolling_excess`: trailing 5- or 10-year CAGR of w minus that of w = 0), decades (`subperiods`, each chained from the previous decade's last NAV; one with less than a year in the sample is left out), the roll-offset sweep (rolls 5, 10 and 15 business days later, where the legs are sold before expiry) and one-at-a-time pricing sweeps reduced to tornado bars (`tornado_rows`).
+Rolling windows (`rolling_excess`: trailing 5- or 10-year CAGR of w minus that of w = 0), decades (`subperiods`, each chained from the previous decade's last NAV; one with less than a year in the sample is left out), the purchase-day sweep (the options bought and sold a quarter, a half and three quarters of the gap between two purchases later: 1, 2 and 3 trading days at four purchases a month, 5, 10 and 15 at one; `catalog.roll_offsets`), crash sales by where they start and how late they are filled (case study, table t08b), and one-at-a-time pricing sweeps reduced to tornado bars (`tornado_rows`).
 
 ### 6.9 Diagnostics
 
@@ -606,7 +650,7 @@ Every candidate is judged at its CAGR-maximizing weight w* on its grid (section 
 
 1. **insufficient history**: fewer than 10 years, or no crash window inside the sample;
 2. otherwise the **base case**: the median 25-year dCAGR of the book bootstrap (joint mode, 2,000 paths) is positive and the historical dCAGR at w* is positive. If not: **not cost-effective**;
-3. if it passes, the robustness checks run: the rolling 10-year win rate is at least 0.5; dCAGR stays positive since 2015; the geometric dCAGR stays positive without the best of 2008 and 2020; the estimated-mode dice still favour the haven with the crash edge at -10% and at -20%; and for option sleeves (and the TAIL proxy), dCAGR stays positive on rebuilt sleeves with rolls 5, 10 and 15 business days later (only when legs are sold before expiry) and with mid fills (h = 0), and for model-priced ones also with the far wing flat past three standard deviations (or linear, when the base is flat; section 3.10 shows how far out-of-the-money results move with it). A check that cannot run (for example no full 10-year window) is n/a;
+3. if it passes, the robustness checks run: the rolling 10-year win rate is at least 0.5; dCAGR stays positive since 2015; the geometric dCAGR stays positive without the best of 2008 and 2020; the estimated-mode dice still favour the haven with the crash edge at -10% and at -20%; and for option sleeves (and the TAIL proxy), dCAGR stays positive on rebuilt sleeves: with the options bought and sold on the three other days of the purchase-day sweep (only when legs are sold before expiry), with crash sales a day late (only where there are any), with mid fills (h = 0), and for model-priced ones with the smile's slope a tenth steeper, which makes a put 30% out of the money about 40% dearer (section 3.10). A check that cannot run (for example no full 10-year window) is n/a;
 4. **cost-effective (robust)** when every check that ran passes; **cost-effective (fragile)** when any fails.
 
 The tiers are InsurePort's own construction from the book's base case and the critics' objections, not a published standard. A pass is never called proven.
@@ -630,21 +674,23 @@ The same option P&L can be quoted on three bases. Only the first is the objectiv
 
 ### 8.6 Other scores
 
-At w_scores (w*, or the smallest grid weight when w* = 0), in portfolio points: the mean crash-window payoff, split into fast and slow crashes; the calm-year bleed (mean yearly return difference in years the S&P 500 was above -15%, 2020 among them); the average premium spent a year and the average option coverage; the attribution of the mean yearly difference to crash-bin and other years (the two add up to it); and the change in daily beta to the S&P 500 (d_beta), which shows when a gain comes from added equity exposure. For the put presets: the P&L of an S&P 500 portfolio holding the hedge (whatever portfolio is loaded, so table t03b has the same figure on every core at the same weight) over a one-month -20% fall with every VIX pillar ending at 40, 55 or 70 (`catalog.shock_pnl`, from the median market state of the panel's last year), and for premium presets that mean next to the median, with a warning when the calm-year bleed passes 2.6% of NAV a year. These two are computed at 3.33% for the presets whose grid holds it (the Universa model and the put spread), else at w_scores.
+At w_scores (w*, or the smallest grid weight when w* = 0), in portfolio points: the mean crash-window payoff, split into fast and slow crashes; the calm-year bleed (mean yearly return difference in years the S&P 500 was above -15%, 2020 among them); the average premium spent a year and the average option coverage; the attribution of the mean yearly difference to crash-bin and other years (the two add up to it); and the change in daily beta to the S&P 500 (d_beta), which shows when a gain comes from added equity exposure. For the put presets: the P&L of an S&P 500 portfolio holding the hedge (whatever portfolio is loaded, so table t03b has the same figure on every core at the same weight) over a one-month -20% fall with every VIX pillar ending at 40, 55 or 70 and SKEW at 118, its median on days with the VIX above 40 (`catalog.shock_pnl`, from the median market state of the panel's last year), and for premium presets that mean next to the median, with a warning when the calm-year bleed passes 2.6% of NAV a year. These two are computed at 3.33% for the presets whose grid holds it (the Universa model and the put spread), else at w_scores.
 
 ## 9. Case-study summary
 
-[`CASE_STUDY.md`](https://github.com/pgarrett-ai/InsurePort/blob/main/CASE_STUDY.md) runs all 20 candidates on three cores (the S&P 500 TR, a monthly-rebalanced 60/40 of the S&P 500 TR and the 10-year Treasury proxy, and a concentrated five-stock tech sample) from 1990-01-02 to 2026-10-09, with seed 0, a 30% drawdown cap and 2 bp per trade. Under model prices, five of the six model-priced option presets, the TAIL proxy and the real PPUT and CLL index levels have w* = 0 and are not cost-effective on every core: no carved-out weight raised its CAGR. The sixth preset, the *Dao* prototype, adds 8 bp a year to the S&P 500 at 0.10% and 4 bp to the tech core at 0.05%, both fragile: the gain fails without 2020 and on other roll days. On the 60/40 core, trend, gold, VXTH and the real PPUT3M index reach w* = 100%: they beat the 60/40 by replacing it, and their volatility tax rises rather than falls, so that gain is equity-like return, not insurance. At 3.33% on the S&P 500 core the Universa-style sleeve gives up 196 bp of arithmetic return to save 25 bp of volatility tax, a dCAGR of -172 bp, and it beats the unhedged index in 0.56% of rolling 10-year windows. The other positive weights on the S&P 500 core are gold (35%, +35 bp, fragile), trend (65%, +23 bp, not cost-effective because its bootstrap median is negative) and VXTH (10%, +1 bp, fragile).
+[`CASE_STUDY.md`](https://github.com/pgarrett-ai/InsurePort/blob/main/CASE_STUDY.md) runs all 20 candidates on three cores (the S&P 500 TR, a monthly-rebalanced 60/40 of the S&P 500 TR and the 10-year Treasury proxy, and a concentrated five-stock tech sample) from 1990-01-02 to 2026-10-09, with seed 0, a 30% drawdown cap and 2 bp per trade. Under model prices, all six option presets, the TAIL proxy and the real PPUT and CLL index levels have w* = 0 and are not cost-effective on every core: no carved-out weight raised its CAGR. On the 60/40 core, trend, gold, VXTH and the real PPUT3M index reach w* = 100%: they beat the 60/40 by replacing it, and their volatility tax rises rather than falls, so that gain is equity-like return, not insurance. At 3.33% on the S&P 500 core the Universa-style sleeve gives up 124 bp of arithmetic return to save 11 bp of volatility tax, a dCAGR of -113 bp, and it beats the unhedged index in 24.42% of rolling 10-year windows. The other positive weights on the S&P 500 core are gold (35%, +35 bp, fragile), trend (65%, +23 bp, not cost-effective because its bootstrap median is negative) and VXTH (10%, +1 bp, fragile).
 
-The critics' tests mostly point the same way on this pricer: on the S&P 500 core five of the six option presets trail the drawdown-matched T-bill mix at the weight held, while the *Dao* preset (+60 bp at 0.10%), Treasuries, gold, trend and the real CLL, VXTH and PPUT3M indices beat it. Those indices start later than the presets: from CLL's first day (2009) all six presets beat it too, and from PPUT3M's (2004) and VXTH's (2006) the Universa sleeve does, as does the collar, narrowly, from 2004. On the tech core five of the six presets beat it. Financed on top of a fully invested core, the protective put and the collar turn positive (+44 and +51 bp at 30%) with deeper drawdowns, and the premium sleeves gain nothing from the leverage. The cartoons reproduce Universa's Part One within 1 bp, but the priced sleeves do not pay like the cartoon: in estimated mode even a small position in the Universa-style sleeve needs crashes in 35.19% of years to break even. The far out-of-the-money results are the least certain: the *Dao* preset's dCAGR at 0.50% runs from -331 to +498 bp across one-at-a-time pricing assumptions, and the roll calendar alone moves its 8 bp gain at 0.10% to anywhere from -85 to +24 bp. These verdicts hold under model prices, and the model's far wing is what decides them.
+When the puts are sold decides much of it. The same sleeve costs 163 bp a year when its puts are never sold early, 113 bp with the preset's crash sales and 87 bp when all are sold at the strike (table t08b). By decade the preset reads -266, -41, -231 and +167 bp: it pays in the decade with a fast crash and a rebound.
+
+The critics' tests mostly point the same way on this pricer: on the S&P 500 core all six option presets trail the drawdown-matched T-bill mix at the weight held, while Treasuries, gold, trend, the TAIL proxy (carried by its Treasury bonds) and the real CLL, VXTH and PPUT3M indices beat it. Those indices start later than the presets: from CLL's first day (2009) all six presets beat it too, and from PPUT3M's (2004) and VXTH's (2006) the Universa sleeve does. On the tech core three of the six presets beat it. Financed on top of a fully invested core, the protective put and the collar turn positive (+36 and +23 bp at 30%) with deeper drawdowns, and the premium sleeves gain nothing from the leverage. The cartoons reproduce Universa's Part One within 1 bp, but the priced sleeves do not pay like the cartoon: in estimated mode the Universa-style sleeve needs crashes in 28.92% of years to break even, against 7.14% since 1928. The far out-of-the-money results are the least certain: the *Dao* preset's dCAGR at 0.50% runs from -373 to +431 bp across one-at-a-time pricing assumptions, and other purchase days move it from -474 to -294 bp. These verdicts hold under model prices, and the far wing of the smile decides them.
 
 ## 10. Limitations and disclosures
 
 **Option prices**
-- All option results are model-priced, not traded quotes, and the pricer fails its pre-registered validation on level (PPUT, PPUT3M) and on tracking error (CLL). Section 5.
-- The near-money puts are richer in the model than in Cboe's index fills, so protective-put and collar results are conservative.
-- The far wing is anchored to one calm day of real quotes and rests on an assumed SKEW sensitivity (beta) and wing shape; no free index validates it, and far out-of-the-money verdicts change sign across the sweeps (section 3.10).
-- The smile has one slope and linear wings; convexity (no butterfly arbitrage) is not enforced in the deep wing; the call-wing slope is assumed.
+- All option results are model-priced, not traded quotes. The pricer is fitted to S&P 500 ETF quotes of 2008-2025. It passes its pre-registered checks on PPUT and PPUT3M and fails CLL's on tracking error. Section 5.
+- Before 2008 no option quotes stand behind the smile. On PPUT's 1990-2015 history the replica costs half a point to a point a year more than the index at full coverage, so near-the-money puts may be too dear in those years.
+- Far puts hang on the smile's slope: a tenth more makes a put 30% out of the money about 40% dearer. Against a second source's quotes the model is 3% under in the median and 20% under to 17% over by year (section 5.12).
+- The smile has one slope and linear wings; convexity (no butterfly arbitrage) is not enforced in the deep wing.
 - The volatility risk premium is taken as priced by the market (nu = 1); the nu sweep shows the counterfactual.
 - Before 2006 the longer volatility pillars are regression estimates from VIX; Cboe announced a SKEW methodology change in 2025.
 
@@ -663,10 +709,11 @@ The critics' tests mostly point the same way on this pricer: on the S&P 500 core
 - Yahoo, Cboe and FRED endpoints can change; fetches fail soft to a cache, and numbers move when the data refresh.
 
 **Method**
-- w* is chosen on the history it is scored on; the bootstraps, rolling windows, the post-2015 check and the roll-offset sweep are guardrails, not out-of-sample proof.
+- w* is chosen on the history it is scored on; the bootstraps, rolling windows, the post-2015 check and the purchase-day sweep are guardrails, not out-of-sample proof.
+- The crash-sale rule was designed on the S&P 500's crashes, with 2008 and 2020 already known. It holds on 19 other indices, but it leans on a few fast crashes, and a sale made a day late keeps 20 of its 50 bp a year on the S&P 500 core (section 5.11, case study t08b).
 - The presets come from descriptions published after the fact, and a portfolio of today's holdings carries survivorship (the case study's tech sample is chosen with hindsight).
 - The equal-tail sizing of the book is not implemented; the 30% drawdown cap and the verdict tiers are InsurePort choices.
-- Path dependence: roll timing alone moves the far out-of-the-money results by up to 333 bp a year; the protective put, the collar, the put spread and the TAIL proxy move by 12 bp at most (case study, table t06c).
+- Path dependence: the purchase day alone moves the *Dao* preset, which buys once a month, by up to 207 bp a year; the presets that buy weekly and the TAIL proxy move by 10 bp at most (case study, table t06c).
 - The block bootstrap measures drawdowns per period; the book bootstrap draws years independently.
 - The diagnostics use a daily constant-mix core; the bond proxy is constant-maturity; trend is long or flat only.
 
@@ -722,8 +769,8 @@ The critics' tests mostly point the same way on this pricer: on the S&P 500 core
 
 **Data**
 - Cboe daily index history files (one per symbol). https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv
-- Cboe delayed option quotes, XSP (the 2026-10-08 close used as the smile anchor; live endpoint, current session only; the 2026-10-08 snapshot is not redistributed). https://cdn-api.cboe.com/api/global/delayed_quotes/options/_XSP.json
-- Federal Reserve Bank of St. Louis, FRED: DTB3, DGS10, CPIAUCNS. https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTB3
+- Cboe delayed option quotes, XSP (the 2026-10-08 close is a loose check on the smile, `test_xsp_quotes_anchor_loosely`; live endpoint, current session only; the snapshot is not redistributed). https://cdn-api.cboe.com/api/global/delayed_quotes/options/_XSP.json
+- Federal Reserve Bank of St. Louis, FRED: DTB3, DGS10, CPIAUCNS, and VXOCLS for `scripts/selling_rules.py`. https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTB3
 - Yahoo Finance, S&P 500 Total Return Index (^SP500TR). https://finance.yahoo.com/quote/%5ESP500TR/
 - yfinance (Python package). https://github.com/ranaroussi/yfinance
 - Damodaran, A. Historical Returns on Stocks, Bonds and Bills. NYU Stern. https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/histret.html

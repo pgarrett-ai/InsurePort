@@ -14,9 +14,9 @@ means from full calendar years; Candidates evaluates a selection, with edited pa
 engine, into a ranked table with a verdict column and the return on premium of a premium sleeve, drops
 it once the portfolio changes, hides per-candidate rebalance selectors the sidebar overrides and lists
 only csv / zip chains; every Stress lab tab renders (the book bootstrap's three modes, roll offsets that
-differ, rolling windows that fill on a long sample), the estimated dice reads the regime table off the
+differ, selling rules, rolling windows that fill on a long sample), the estimated dice reads the regime table off the
 backtest and keeps its editor across reruns, and the on-demand sensitivity sweep draws its tornados
-(16 variants, the base among them), kept only for the sample it ran on; Methodology renders
+(16 variants, two more with crash sales, the base among them), kept only for the sample it ran on; Methodology renders
 METHODOLOGY.md or a placeholder, the validation table, the coverage table's back-fill flags, and a
 warning when validation cannot run; the entry point's sidebar holds the settings and the validation
 banner on its assumptions, and an unloadable market panel stops the app with an error, not a traceback.
@@ -402,17 +402,24 @@ def test_overview_opens_without_market_data(monkeypatch):
         monkeypatch.setattr(common, name, down)
     at = AppTest.from_file(str(APP / "streamlit_app.py"), default_timeout=TIMEOUT).run()
     assert not at.exception and not at.error and "portfolio" not in at.session_state
-    assert at.title[0].value == "10 of 11 put hedges cut growth"
+    assert at.title[0].value == "11 of 11 put hedges cut growth"
     assert _charts(at) == 2
 
     def cards() -> dict[str, str]:
         return {m.label: m.value for m in at.metric}
 
-    # the untouched slider is the actual share: the published +41 and -172 bp
+    # the untouched slider is the actual share: the published +41 and -109 bp (table t07c)
     ideal, puts = "Ideal insurance, 3%", "Universa-style puts, 3.33%"
-    assert cards()[ideal] == ":green[+41] bp" and cards()[puts] == ":red[-172] bp"
+    assert cards()[ideal] == ":green[+41] bp" and cards()[puts] == ":red[-109] bp"
+    assert cards()["Option model"] == ":orange[2 of 3 pass]" and cards()["Roll-day luck"] == "-118 to -108 bp"
     at.slider(key="crash_share").set_value(40).run()
     assert not at.exception and cards()[puts].startswith(":green[+")
+    # when to sell the puts: the preset's rule between its two extremes, on the day and a day late
+    rules = next(t.value for t in at.table if "a day late (bp)" in t.value.columns)
+    assert rules.index.tolist() == ["Never early", "In fifths from 50% of the way", "All at the strike"]
+    assert rules["Growth (bp)"].tolist() == [":red[-163]", ":red[-113]", ":red[-87]"]
+    assert rules["a day late (bp)"].tolist() == [":red[-163]", ":red[-143]", ":red[-115]"]
+    assert rules["Q1 2020"].tolist() == [":green[+15.7%]", ":green[+22.4%]", ":green[+27.4%]"]
 
 
 def test_overview_words_match_the_published_tables():
@@ -420,26 +427,37 @@ def test_overview_words_match_the_published_tables():
     regenerated case study that breaks one fails here."""
     t = common.case_table("t03c_ce_plane").query("core == 'spx'").set_index("candidate")
     assert set(t.index) == set(CANDIDATES)
-    others = [k for k in catalog.PUT_BASED if k != "dao_ch9"]
-    assert len(others) == 10 and (t.loc[others, "d_cagr_bp"] < 0).all()  # ten of the eleven built from index puts
+    puts = list(catalog.PUT_BASED)
+    assert len(puts) == 11 and (t.loc[puts, "d_cagr_bp"] < 0).all()  # all eleven built from index puts
     gains = t.loc[t["d_cagr_bp"] > 1]
-    assert set(gains.index) == {"gold", "trend", "dao_ch9"}
-    assert 0 < gains.at["dao_ch9", "d_cagr_bp"] < 10 and gains.at["dao_ch9", "w_eval"] == "0.10%"
+    assert set(gains.index) == {"gold", "trend"}
     assert 29 <= gains.at["gold", "d_cagr_bp"] <= 37 and 21 <= gains.at["trend", "d_cagr_bp"] <= 29  # a third, a quarter
     f = common.case_table("t03_frontiers").query("core == 'spx'").set_index("candidate")
-    assert {common.pct(w) for w in f.loc[others, "w_star"]} == {0.0}  # at every size tested
-    # the best of 2008 / 2020 left out (2020 for this hedge: +319 bp in the 2020s, +10 in the 2000s), and a week later
+    assert {common.pct(w) for w in f.loc[puts, "w_star"]} == {0.0}  # at every size tested
     decades = common.case_table("t06b_decades").query("core == 'spx'").set_index("candidate").loc["dao_ch9"]
-    assert "ex_best_crash_year fail" in f.at["dao_ch9", "robustness"] and decades["d_2020s_bp"] > 20 * decades["d_2000s_bp"]
-    assert common.case_table("t06c_roll_offsets").query("core == 'spx'").set_index("candidate").at[
-        "dao_ch9", "d_cagr_off5_bp"] < 0
+    assert t.at["dao_ch9", "w_eval"] == "0.50%" and decades["d_2020s_bp"] > 0
+    assert (decades[["d_1990s_bp", "d_2000s_bp", "d_2010s_bp"]] < 0).all()
+    # what selling in a crash adds, on the day and late, and that no rule beats the S&P 500 over the sample
+    r = common.case_table("t08b_selling_rules").set_index("rule")
+    assert r.index.tolist() == [catalog.sell_rule(x) for x in catalog.SELL_FROM] and (r["d_cagr_bp"] < 0).all()
+    own = r.loc[catalog.sell_rule(catalog.UNIVERSA_SPEC.sell_from)]
+    assert own["d_cagr_bp"] == t.at["universa_model", "d_cagr_bp"]
+    assert (r.at["never early", "d_cagr_bp"] < own["d_cagr_day_late_bp"] < own["d_cagr_bp"]
+            < r.at["all at the strike", "d_cagr_bp"])
     assert {c for c in f.at["gold", "robustness"].split(", ") if c.endswith("fail")} == {
         "rolling10 fail", "since2015 fail", "ex_best_crash_year fail"}
     assert f.at["gold", "verdict"] == "cost-effective (fragile)"
     assert f.at["trend", "verdict"] == "not cost-effective" and -30 < f.at["trend", "d_cagr_p50_bp"] < 0
     assert (t.loc[["pput_idx", "pput3m_idx", "cll_idx"], "d_cagr_bp"] < 0).all()  # Cboe's own
+    # the other indices the rule was run on, and how far the far puts are off, from the files that hold them
+    assert "In 19 of the 19 other indices the fifths beat never selling early" in (
+        ROOT / "figures" / "selling_rules.md").read_text(encoding="utf-8")
+    write_up = (ROOT / "METHODOLOGY.md").read_text(encoding="utf-8")
+    assert "| 0.80 (2018) |" in write_up and "| 1.17 (2013) |" in write_up
     v = common.case_table("t09_validation").set_index("target")
-    assert (v["passed"] == "no").all() and (v.loc[["PPUT", "PPUT3M"], "dcagr"].map(common.pct) < 0).all()
+    assert v["passed"].to_dict() == {"PPUT": "yes", "PPUT3M": "yes", "CLL": "no"}
+    assert common.pct(v.at["CLL", "te"]) > common.pct(v.at["CLL", "te_tol"])  # it strays too far from month to month ...
+    assert (v["dcagr"].map(common.pct).abs() <= v["dcagr_tol"].map(common.pct)).all()  # ... and only that
     d = common.case_table("t07c_dice").query("core == 'spx'").set_index("candidate").loc["universa_model"]
     assert all(common.pct(d[f"haven {k}"]) < 0 for k in ("-15%..0%", "0%..15%", "> 15%"))  # cost in every other kind
     c = common.case_table("t10_scenarios").set_index("window").map(lambda x: common.pct(x) if str(x).endswith("%") else x)
@@ -606,6 +624,19 @@ def _charts(node: Any) -> int:
     return len(node.get("plotly_chart"))
 
 
+def _hover(at: AppTest, title: str) -> str:
+    """The help text of the page's markdown heading that holds `title`."""
+    return next(m.proto.help for m in at.markdown if title in m.value)
+
+
+def test_a_budget_of_cash_offers_no_split_of_the_month(patched):
+    at = _seeded("candidates").run()
+    at.multiselect(key="picks").set_value(["universa_model", "prot_put", "dao_ch9"]).run()
+    assert not at.exception
+    split = {n.key for n in at.number_input if n.key.endswith(":buys")}
+    assert split == {"universa_model:buys", "prot_put:buys"}  # the Deep OTM puts spend all their cash at once
+
+
 def test_candidates_page_evaluates_into_a_ranked_table(patched):
     at = _seeded("candidates").run()
     assert not at.exception
@@ -614,17 +645,24 @@ def test_candidates_page_evaluates_into_a_ranked_table(patched):
     assert {"tbills", "universa_model", "gold"} <= set(picks.value)  # the shortlist, pre-selected (downside beta 0.9)
     picks.set_value(["tbills", "universa_model", "prot_put"]).run()
     # the expanders' edits reach the engine: OTM in percent, monetize 0 = off, an overlay's coverage
+    # and slices from a share of the way to the strike in percent, 0 = off (one selling rule at a time)
+    assert at.number_input(key="universa_model:slices").value == 50 and at.number_input(key="prot_put:slices").value == 0
+    assert at.number_input(key="universa_model:buys").value == 4
     at.number_input(key="universa_model:otm0").set_value(25.0)
     at.number_input(key="universa_model:monetize").set_value(5.0)
+    at.number_input(key="universa_model:slices").set_value(0.0)
+    at.number_input(key="universa_model:buys").set_value(1)
     at.number_input(key="prot_put:coverage").set_value(0.5)
+    at.number_input(key="prot_put:slices").set_value(80.0)
     at.button(key="evaluate").click().run()
     assert not at.exception
     ev = at.session_state["evaluated"]
     assert set(ev) == {"tbills", "universa_model", "prot_put"}
     spec = common.candidate_from_tuple(ev["universa_model"]["args"].params).spec
-    assert spec.legs[0].otm == 0.25 and spec.monetize_mult == 5.0
+    assert (spec.legs[0].otm, spec.monetize_mult, spec.sell_from, spec.buys_per_month) == (0.25, 5.0, None, 1)
     assert ev["prot_put"]["args"].cover == 0.5
-    assert common.candidate_from_tuple(ev["prot_put"]["args"].params).spec.monetize_mult is None
+    spec = common.candidate_from_tuple(ev["prot_put"]["args"].params).spec
+    assert (spec.monetize_mult, spec.sell_from, spec.buys_per_month) == (None, 0.8, 4)
     tables = [df.value for df in at.dataframe]
     first, ranked = tables[1], next(t for t in tables if "w_cap" in t.columns)  # after the shortlist's reasons
     assert {"verdict", "weight held", "held_bp", "dd_change", "crash_change", "why"} <= set(first)
@@ -718,8 +756,9 @@ def test_an_edited_overlay_keeps_one_put_per_unit_of_coverage(patched):
         a = ev[key]["args"]
         sleeve, _ = common.sleeve_cached(core, a.params, a.pricing, a.chain_path, a.cover)
         held = sleeve.attrs["coverage"] / a.cover
-        held = held[held.cumsum() > 0]  # from the first roll on
-        assert len(held) > 400 and held.between(0.7, 1.4).all(), key  # one tranche, drifting from the stock
+        held = held[held.cumsum() > 0].iloc[15:]  # from the fourth weekly quarter on
+        assert len(held) > 400 and held.between(0.7, 1.4).all(), key  # one put per unit, drifting from the stock
+    assert "collar:slices" not in {n.key for n in at.number_input}  # it would leave the sold call or put uncovered
     ladder = common.candidate_from_tuple(ev["universa_model"]["args"].params).spec.legs[0]
     assert ladder.every_months == presets["universa_model"].legs[0].every_months  # a premium ladder is the preset's
 
@@ -737,7 +776,7 @@ def test_stress_lab_tabs_render(patched):
     bt = boot.dataframe[0].value
     assert bt.index.tolist() == ["as it happened", "years reshuffled", "no crash years"] and np.isfinite(bt["cagr_p50"]).all()
     assert _charts(dice) == 3  # the regime frequencies, the dice and the crash-frequency sweep
-    assert _charts(robust) == 0 and len(robust.dataframe) == 2  # decades, roll offsets; two years fill no window
+    assert _charts(robust) == 0 and len(robust.dataframe) == 3  # decades, roll days, selling rules; no 10-year window
     assert [y in c.value for y, c in zip(("takes 1,260", "takes 2,520"), robust.caption)] == [True, True]
     assert any("not your portfolio" in c.value for c in dice.caption)  # the example says whose returns it uses
     # the page's run, from the cache: the preset at the default settings, coverage = the core's downside beta
@@ -749,15 +788,33 @@ def test_stress_lab_tabs_render(patched):
     assert w_s == catalog.W_UNIVERSA  # the headline's weight on every tab, not the smallest one tested
     base = (table.at[w_s, "cagr"] - table.at[0.0, "cagr"]) * 1e4  # dCAGR at w_s, bp/yr
     offs = robust.dataframe[1].value.iloc[:, 0]  # each offset rebuilds the sleeve: path dependence shows
-    assert offs.index.tolist() == [0, 5, 10, 15] and offs.nunique() == 4 and offs[0] == pytest.approx(base)
+    assert offs.index.tolist() == [0, 1, 2, 3] and offs.nunique() == 4 and offs[0] == pytest.approx(base)
+    sold = robust.dataframe[2].value  # the same puts under other selling rules, the haven's own marked
+    assert sold.index.tolist() == ["never early", "in fifths from 25% of the way", "in fifths from 50% of the way (as set)",
+                                   "in fifths from 75% of the way", "all at the strike"]
+    assert sold.columns.tolist() == ["growth (bp)", "in crashes", "calm years"]  # short enough to fit beside the sidebar
+    assert sold.iloc[2, 0] == pytest.approx(base) and sold.iloc[2, 1] == pytest.approx(common.held(row)["crash_change"])
+    assert sold.iloc[:3, 0].nunique() == 3 and np.isfinite(sold.to_numpy(float)).all()  # Q4 2018 went over half the way
     assert _charts(sens) == 0  # on demand
+    assert "purchases 1, 2 or 3 business days later; crash sales one or two days late" in _hover(at, "Other option prices")
     at.button(key="run_sensitivity").click().run()
     assert not at.exception
     assert _charts(at.tabs[4]) == 1  # the tornado of dCAGR; w* is 0 throughout, so a line says so
     assert any("No chart for the best weight" in c.value for c in at.tabs[4].caption)
     res = at.session_state["sensitivity"][("universa_model", args, common.fingerprint(core))]
-    assert len(res) == 16  # m, h, nu and offset, four settings each
-    assert res.set_index("setting").at["rolled 0 days later", f"change in CAGR at {w_s:.2%} (bp a year)"] == pytest.approx(base)
+    assert {"bought 1 day later", "bought 2 days later", "crash sales 1 day late"} <= set(res["setting"])
+    assert len(res) == 18  # m, h, nu and the day of the week, four settings each, and crash sales one or two days late
+    got = res.set_index("setting")[f"change in CAGR at {w_s:.2%} (bp a year)"]
+    assert got["bought 0 days later"] == pytest.approx(base)
+    late = common.sleeve_cached(core, args.params, (*args.pricing, 1), None, args.cover)[0]
+    assert not late.equals(common.sleeve_cached(core, args.params, args.pricing, None, args.cover)[0])  # it reaches the engine
+    # a hedge with a sold option has no selling rule to compare
+    at.selectbox(key="stress_candidate").set_value("collar").run()
+    assert not at.exception and len(at.tabs[3].dataframe) == 2
+    assert "purchases" in _hover(at, "Other option prices") and "crash sales" not in _hover(at, "Other option prices")
+    at.selectbox(key="stress_candidate").set_value("tbills").run()
+    assert not at.exception and "purchases" not in _hover(at, "Other option prices")
+    at.selectbox(key="stress_candidate").set_value("universa_model").run()
     # estimated mode reads the dice table off this backtest: only 2019 is a full year (> 15%), the other regimes
     # are left for the user to fill, so the page warns and draws only the regime frequencies
     at.radio(key="dice_mode").set_value("estimated").run()
@@ -987,6 +1044,10 @@ def test_methodology_renders_the_validation_table(patched, monkeypatch):
     tables = [df.value for df in at.dataframe]
     v = next(t for t in tables if "result" in t.columns)
     assert v["result"].tolist() == ["FAIL", "PASS", "FAIL"]
+    # the rule on purchases names the presets it is not true of
+    assert {k for k, c in CANDIDATES.items() if c.spec and c.spec.buys_per_month == 1} == {"dao_ch9", "tail_proxy"}
+    bought = at.table[0].value.at["Purchases", "rule"]
+    assert "Deep OTM" in bought and "TAIL proxy" in bought
     assert (_coverage(at)["before it"] == "").all()  # the fixture's term structure is native throughout
     assert _charts(at) == 3  # PPUT, PPUT3M and CLL replication
     # a back-filled series is flagged in the coverage table
@@ -1020,7 +1081,7 @@ def test_entry_point_sidebar_holds_the_settings(patched):
     s = at.session_state["settings"]
     assert (s["dd_cap"], s["funding"], s["h"], s["m"], s["rebalance"]) == (
         0.30, "carve_out", catalog.H_DEFAULT, pricing.SKEW_MULT, "preset")
-    assert any("**FAIL**" in m.value for m in at.sidebar.markdown)
+    assert "Option model: :orange[1 of 3 pass]" in [m.value for m in at.sidebar.markdown]  # counted as on the Overview
     # relever needs the leverage toggle: off, the radio is disabled and a relever choice left on it is ignored
     assert at.radio(key="set_funding").disabled
     at.toggle(key="set_leverage").set_value(True).run()
@@ -1038,7 +1099,7 @@ def test_entry_point_banner_passes_on_the_sidebar_assumptions(patched, monkeypat
                         lambda m, nu, h: seen.append((m, nu, h)) or VALIDATION.assign(passed=True))
     at = _app("portfolio")
     assert not at.exception
-    assert any("**PASS**" in m.value for m in at.sidebar.markdown)
+    assert "Option model: :green[3 of 3 pass]" in [m.value for m in at.sidebar.markdown]
     assert seen == [(pricing.SKEW_MULT, 1.0, 0.0)]  # the sidebar's m and nu; h 0, Cboe's own fill convention
 
 

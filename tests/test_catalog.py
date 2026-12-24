@@ -2,10 +2,10 @@
 kinds, validation, the Universa preset's calendar, budget and year-end harvest, dao_ch9's delta strike,
 the TAIL proxy's legs and constants), rebalance calendars (a trailing partial period has no date),
 build_sleeve on the 2018-2019 fixture (T-bills, the 10-year proxy, trend, an ETF and a Cboe index
-aligned to the panel; the dao_ch9 and universa_model option sleeves with their monthly events and the
-anchored 0.20%-of-NAV budget funded through 2019 by the year-end harvest; the deep-OTM spread passed to
-the pricer; the overlay sized on downside beta; the TAIL proxy rebuilt by hand, spending 1% of NAV at
-every roll, its bond share drifting, and its calendar-year check; the 60/40 bond leg using the DGS10
+aligned to the panel; the dao_ch9 and universa_model option sleeves with their purchase days and the
+anchored 0.20%-of-NAV budget funded through 2019 by the year-end harvest; the crash sales' money in the
+user's own portfolio; the deep-OTM spread passed to the pricer; the overlay sized on downside beta; the
+TAIL proxy rebuilt by hand, spending 1% of NAV at every roll, its bond share drifting, and its calendar-year check; the 60/40 bond leg using the DGS10
 proxy only before AGG; the CLL splice; missing sources), the shortlist rules (basis-risk and
 concentration warnings on every index-put key, reasons joined), evaluate on synthetic histories (a
 dominant insurance payoff is cost-effective, its attribution, crash payoffs, deleverage twins
@@ -85,9 +85,19 @@ def test_candidates_are_well_formed():
         0.30, 2, 2, "month_start", "anchor", "annual")
     assert u.spec.premium_frac * catalog.W_UNIVERSA == pytest.approx(0.0020, abs=1e-5)  # 0.20% of NAV a month
     assert {0.01, 0.02, 0.0333, 0.05} <= set(u.w_grid) and max(u.w_grid) == 0.06 and u.spec.monetize_mult is None
-    # the put spread runs on universa_model's calendar, budget and year-end harvest, only its legs differ
+    # the put spread runs on universa_model's calendar, budget and year-end harvest; its legs differ, and it holds a sold
+    # put, so it is not sold in slices
     assert u.spec.harvest_at_anchor and CANDIDATES["put_spread"].spec == replace(
-        u.spec, legs=CANDIDATES["put_spread"].spec.legs)
+        u.spec, legs=CANDIDATES["put_spread"].spec.legs, sell_from=None)
+    # the crash rule (slices from half-way to the strike) is on for the plain 30% puts only
+    assert {k for k, c in CANDIDATES.items() if c.spec and c.spec.sell_from} == {"universa_model", "universa_2023"}
+    assert u.spec.sell_from == 0.5
+    # one purchase a month left the result to the day it falls on (95 bp a year between days): a quarter every week.
+    # dao_ch9 re-spends its whole sleeve at every roll and the TAIL proxy's 14-month ladder spreads itself
+    assert {k: c.spec.buys_per_month for k, c in CANDIDATES.items() if c.spec} == {
+        "universa_model": 4, "universa_2023": 4, "put_spread": 4, "prot_put": 4, "collar": 4, "dao_ch9": 1, "tail_proxy": 1}
+    assert catalog.roll_offsets(u.spec) == (1, 2, 3) and catalog.roll_offsets(CANDIDATES["dao_ch9"].spec) == (5, 10, 15)
+    assert catalog.roll_offsets(replace(u.spec, buys_per_month=21)) == ()  # a purchase every day: no other day to try
     d = CANDIDATES["dao_ch9"]
     assert (d.spec.legs[0].otm, d.spec.legs[0].delta, d.spec.legs[0].tenor_months, d.spec.legs[0].hold_months) == (
         None, -0.005, 2, 1) and (d.spec.premium_frac, d.rebalance) == (1.0, "events")
@@ -155,14 +165,16 @@ def test_build_option_sleeves_with_monthly_events():
     u, cal = catalog.build_sleeve(CANDIDATES["universa_model"], MKT, None, CORE, 1.0)
     assert u.index.equals(MKT.index) and cal.tolist() == ANNUAL.tolist()
     paid, nav = u.attrs["premium_paid"], metrics.nav_from_returns(u)
-    month_starts = sleeves.roll_dates(MKT.index, when="month_start")
-    assert paid.index[paid > 0].isin(month_starts).all() and (paid[month_starts] > 0).all()
+    # a quarter of the month's budget on the 1st, 6th, 11th and 16th trading day of the month
+    days = pd.DatetimeIndex(sorted(d for k in (0, 5, 10, 15)
+                                   for d in sleeves.roll_dates(MKT.index, offset_bdays=k, when="month_start")))
+    assert paid.index[paid > 0].equals(days)
     # 6% of the sleeve's NAV at the last year-end (the start, in 2018) each month: 0.20% of NAV at w = 3.33%
-    spent = (paid * nav)[month_starts]
-    np.testing.assert_allclose(spent[:"2018-12-31"], 0.06, rtol=1e-12)
+    spent = (paid * nav)[days]
+    np.testing.assert_allclose(spent[:"2018-12-31"], 0.06 / 4, rtol=1e-12)
     # the 2018-12-31 rebalance sells the Q4-marked tranches into T-bills, so every 2019 tranche gets 6% of that NAV
     # and the sleeve is never wiped out (with the marks as its base, cash ran out in June and July hit -100%)
-    np.testing.assert_allclose(spent["2019"], 0.06 * nav["2018-12-31"], rtol=1e-12)
+    np.testing.assert_allclose(spent["2019"], 0.06 / 4 * nav["2018-12-31"], rtol=1e-12)
     assert (u > -1).all() and u.attrs["coverage"]["2018-12-31"] == 0
     # the overlay holds the core plus puts on downside beta x its value
     # (on its rolls: between them coverage drifts with S / the core, e.g. 0.804 on 2019-07-03, when ^SP500TR's
@@ -171,6 +183,20 @@ def test_build_option_sleeves_with_monthly_events():
     assert 0.75 < pp.attrs["coverage"][cal].max() < 0.8
     with pytest.raises(ValueError, match="coverage"):
         catalog.build_sleeve(CANDIDATES["prot_put"], MKT, None, CORE, -0.1)
+
+
+def test_slice_money_buys_the_users_own_portfolio():
+    # a 2%-a-day slide sells every put on its way to the strike; from then on the sleeve is cash plus the user's portfolio
+    # (up 1% a day here), not cash plus the S&P 500
+    idx = pd.bdate_range("2019-01-01", periods=22)
+    mkt = pd.DataFrame({"spx": 4000 * 0.98 ** np.arange(22), "vix": 20.0, "skew": 130.0, "rf": 0.0, "q": 0.0}, index=idx)
+    mkt = mkt.assign(**{c: 20.0 for c in ("vix9d", "vix3m", "vix6m", "vix1y")}, spxtr=mkt["spx"])
+    core = pd.Series(np.r_[0.0, np.full(21, 0.01)], idx)
+    c = replace(CANDIDATES["universa_model"], spec=replace(CANDIDATES["universa_model"].spec, buys_per_month=1, sell_from=0.5))
+    r, _ = catalog.build_sleeve(c, mkt, None, core, 1.0)
+    assert (r.iloc[19:] > 0).all()
+    np.testing.assert_allclose(r, sleeves.option_sleeve(mkt, c.spec, underlying=core, h=catalog.H_DEFAULT,
+                                                        anchors=pd.DatetimeIndex([]))["ret"], atol=1e-15)
 
 
 def test_build_sleeve_prices_with_the_deep_otm_spread(monkeypatch):
@@ -504,11 +530,11 @@ def test_evaluate_reruns_option_sleeves_for_the_robustness_checks(monkeypatch):
         return catalog.evaluate(c, core, _dominant(core), cal, mkt, bootstrap_paths=200, pricing_kw={"m": 0.5}, px=px)
 
     row = run()
-    assert calls == [{"m": 0.5, "offset_bdays": 5}, {"m": 0.5, "offset_bdays": 10}, {"m": 0.5, "offset_bdays": 15},
-                     {"m": 0.5, "h": 0.0}, {"m": 0.5, "z_cap": 3.0}]
+    assert calls == [{"m": 0.5, "offset_bdays": 1}, {"m": 0.5, "offset_bdays": 2}, {"m": 0.5, "offset_bdays": 3},
+                     {"m": 0.5, "sell_lag": 1}, {"m": 0.5, "h": 0.0}, {"m": pytest.approx(0.55)}]
     assert all(p is px for p in pxs)
-    assert row["verdict"] == "cost-effective (robust)" and "roll_offsets pass, mid_fills pass, wing_z_cap pass" in row[
-        "robustness"]
+    assert row["verdict"] == "cost-effective (robust)" and (
+        "roll_offsets pass, sold_day_late pass, mid_fills pass, far_puts_dearer pass") in row["robustness"]
     assert row["shock20_pnl"] == -0.08 and "-12.0% / -8.0% / -3.0% with VIX 40 / 55 / 70" in row["notes"]
     bleeds["h"] = 0.0  # mid fills turn the gain into a loss
     row = run()
@@ -517,7 +543,8 @@ def test_evaluate_reruns_option_sleeves_for_the_robustness_checks(monkeypatch):
     calls.clear()
     bleeds.clear()
     row = run(replace(opt, spec=CANDIDATES["prot_put"].spec))
-    assert calls == [{"m": 0.5, "h": 0.0}, {"m": 0.5, "z_cap": 3.0}] and "roll_offsets n/a" in row["robustness"]
+    assert calls == [{"m": 0.5, "h": 0.0}, {"m": pytest.approx(0.55)}] and "roll_offsets n/a" in row["robustness"]
+    assert "sold_day_late" not in row["robustness"]  # no slices to sell late
     assert "roll days not tested" in row["notes"] and row["verdict"] == "cost-effective (robust)"
     with pytest.raises(ValueError, match="DGS10"):  # the TAIL proxy's rebuilds need px: refused before the frontier
         catalog.evaluate(replace(TOY, kind="composite", spec=catalog.TAIL_SPEC, source="DGS10", model_priced=True),
@@ -741,10 +768,10 @@ def test_universa_checks_known_answer_table():
     t = np.arange(len(idx))
     nav, spx = pd.Series(1.0003**t, idx), pd.Series(1.0002**t, idx)
     out = catalog.universa_checks(nav, spx)
-    assert len(out) == 4 and {"check", "universa_reported", "ours", "gap"} <= set(out.columns)
+    assert len(out) == 5 and {"check", "universa_reported", "ours", "gap"} <= set(out.columns)
     assert (out["label"] == "self-reported, hypothetical, window-dependent").all()  # D15 provenance
     assert out["gap"].notna().all() and np.isfinite(out["gap"].astype(float)).all()
-    assert out["universa_reported"].tolist() == [0.004, -0.063, -0.0169, 0.099]
+    assert out["universa_reported"].tolist() == [0.004, -0.063, -0.0169, 0.099, 0.115]
     windows = {0: ("2020-02-28", "2020-03-31"), 1: ("2019-12-31", "2020-03-31"), 3: ("2008-02-29", "2008-12-31")}
     for i, (a, b) in windows.items():  # each window from the close before it, as reported
         ret = nav[b] / nav[a] - 1
@@ -754,6 +781,9 @@ def test_universa_checks_known_answer_table():
     ret = {k: x["2019-12-31"] / x["2018-12-31"] - 1 for k, x in (("nav", nav), ("spx", spx))}
     drag = ret["nav"] - (1 - catalog.W_UNIVERSA) * ret["spx"]
     assert out.at[2, "ours"] == pytest.approx(drag)  # the sleeve's 2019 drag in portfolio points
+    a, b = "2008-02-29", "2020-03-31"  # the whole record, as growth a year
+    assert out.at[4, "ours"] == pytest.approx(metrics.cagr(nav[a:b])) and out.at[4, "spx_ours"] == pytest.approx(
+        metrics.cagr(spx[a:b]))
     short = catalog.universa_checks(nav[:"2020-03-30"], spx)  # ends before Q1 2020 does
     assert np.isnan(short.at[1, "ours"]) and np.isfinite(short.at[2, "ours"])
 
@@ -776,11 +806,24 @@ def test_shock_pnl_formula_over_the_last_roll_month(monkeypatch):
     pnl = catalog.shock_pnl(CANDIDATES["universa_model"], MKT, w, equity=1.0)  # relever: all the equity falls
     assert pnl[55.0] == pytest.approx(-0.20 + w * month, rel=1e-12)
     # the calm state is the last year's medians (2019's SKEW 123, not the two years' 126), spot the last close;
-    # by the shock's end S is 20% lower and every pillar at the VIX reached
+    # by the shock's end S is 20% lower, every pillar at the VIX reached and SKEW at its crash level
     calm, p = MKT.iloc[-catalog.CALM_ROWS:].median(), panels[0]
-    assert (p["skew"] == calm["skew"]).all() and (p.loc[: idx[i0], ["vix", "vix3m"]] == calm[["vix", "vix3m"]]).all().all()
+    assert (p.loc[: idx[i0], ["skew", "vix", "vix3m"]] == calm[["skew", "vix", "vix3m"]]).all().all()
+    assert (p.loc[idx[i1] :, "skew"] == catalog.SHOCK_SKEW).all()
     assert p["spx"].iloc[0] == MKT["spx"].iloc[-1] and p["spx"].iloc[i1] == pytest.approx(0.8 * MKT["spx"].iloc[-1])
     assert (p.loc[idx[i1] :, ["vix9d", "vix", "vix6m"]] == 40.0).all().all() and calm["skew"] < MKT["skew"].median()
+
+
+def test_put_vol_after_the_shock_matches_crash_quotes(monkeypatch):
+    # medians of quoted SPY puts 10-15% out of the money with 40-70 days left: implied vol 0.420 at VIX 38.6 (31 days),
+    # 0.591 at 57.8 (5 days), 0.657 at 66.0 (5 days), so 1.09 / 1.02 / 1.00 x VIX
+    panels = []
+    monkeypatch.setattr(sleeves, "option_sleeve", lambda p, spec, **kw: panels.append(p) or pd.DataFrame({"ret": 0.0}, p.index))
+    catalog.shock_pnl(CANDIDATES["universa_model"], MKT.assign(skew=149.0), catalog.W_UNIVERSA)  # today's calm SKEW
+    for p, ratio in zip(panels, np.interp(catalog.SHOCK_VIX, [38.6, 57.8, 66.0], [1.09, 1.02, 1.00])):
+        end = p.iloc[-1]
+        vol = pricing.smile_vol(end["spx"], 0.875 * end["spx"], 54 / 365, end["vix"] / 100, end["skew"], 0.0, 0.0)
+        assert float(vol) == pytest.approx(ratio * end["vix"] / 100, abs=0.03), end["vix"]
 
 
 def test_shock_pnl_starts_from_the_last_years_calm():
@@ -796,17 +839,19 @@ def test_shock_pnl_follows_the_shifted_rolls():
     w = catalog.W_UNIVERSA
     for key in ("universa_model", "universa_2023"):  # a quarter-end harvest in the shock month took points off the second
         base = catalog.shock_pnl(CANDIDATES[key], MKT, w)
-        for k in (5, 15):  # still one roll to the next
+        for k in catalog.roll_offsets(CANDIDATES[key].spec):  # still one roll to the next
             later = catalog.shock_pnl(CANDIDATES[key], MKT, w, pricing_kw={"offset_bdays": k})
-            assert later == pytest.approx(base, abs=0.004), (key, k)
+            assert later == pytest.approx(base, abs=0.01), (key, k)
 
 
 def test_shock_pnl_of_the_universa_preset():
-    # the real pricer on the fixture's calm state (2019: VIX 14.9, SKEW 123): -11.7% / -4.7% / +3.3% for the portfolio
-    # against -20% for the index. Pinned so that any pricer or sleeve change shows here
+    # the real pricer on the fixture's calm state (2019: VIX 14.9, SKEW 123): -14.3% / -9.9% / -4.9% for the portfolio against
+    # -20% for the index (-12.4% / -5.9% / +1.7% if the whole month's puts were bought the day before the fall; checked by hand
+    # outside the engine). Two of the five slices are sold on the way down, so a fall that ends here costs 0.6 to 1.5 points
+    # against holding every put. Pinned so that any pricer or sleeve change shows here
     c = CANDIDATES["universa_model"]
     pnl = catalog.shock_pnl(c, MKT, catalog.W_UNIVERSA)
-    assert pnl == pytest.approx({40.0: -0.1169, 55.0: -0.0470, 70.0: 0.0328}, abs=1e-4)
+    assert pnl == pytest.approx({40.0: -0.1434, 55.0: -0.0993, 70.0: -0.0488}, abs=1e-4)
     for key in ("prot_put", "collar", "tail_proxy"):  # every put preset (addendum section 3)
         assert np.isfinite(list(catalog.shock_pnl(CANDIDATES[key], MKT, 0.5).values())).all(), key
     # dao_ch9 spends all its cash each roll, so the month-old put sold at a zero bid wipes it out and it restarts

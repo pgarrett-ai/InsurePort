@@ -10,7 +10,7 @@ import pandas as pd
 import streamlit as st
 
 import common
-from insureport import catalog, charts, data, metrics, scenarios
+from insureport import catalog, charts, data, metrics, scenarios, sleeves
 from insureport.backtest import Policy
 from insureport.catalog import CANDIDATES, REBALANCE, Candidate
 
@@ -27,7 +27,8 @@ OWN_VIEW = ["candidate", "verdict", "sample_start", "critic_sleeve_cagr", "criti
             "critic_beta"]
 CHECKS = {"rolling10": "10-year windows", "since2015": "since 2015", "ex_best_crash_year": "without its best crash year",
           "crash_edge_-10%": "crash from -10%", "crash_edge_-20%": "crash from -20%", "roll_offsets": "other roll days",
-          "mid_fills": "no spread", "wing_z_cap": "far-strike pricing"}  # evaluate's checks: the page's names
+          "sold_day_late": "crash sales a day late", "mid_fills": "no spread",
+          "far_puts_dearer": "dearer far puts"}  # evaluate's checks: the page's names
 AT_ZERO = " When the best weight is 0, read at the smallest weight tested."
 AT_CAP = (" Read at the best weight within the drawdown cap or, when that is n/a or 0, at the weight in the verdict table.")
 COLUMNS = {  # engine name (the frames keep it): (header, info)
@@ -64,7 +65,7 @@ COLUMNS = {  # engine name (the frames keep it): (header, info)
                           "windows." + AT_ZERO),
     "robustness": ("Robustness checks", "Run only for a haven that passes. It must win half the 10-year windows, and still "
                    "raise growth since 2015, without its best crash year, with crashes counted from -10% or -20%, and, for "
-                   "options, on other roll days and at other prices."),
+                   "options, on other roll days, at other prices and with its crash sales a day late."),
     "critic_sleeve_cagr": ("CAGR", "Compound growth a year of the haven alone, never refilled: one wipe-out reads "
                            "-100%."),
     "critic_sleeve_sharpe": ("Sharpe", "Return above T-bills per unit of volatility."),
@@ -110,8 +111,8 @@ def styled(df: pd.DataFrame) -> "pd.io.formats.style.Styler":
 
 
 def edit(c: Candidate, s: dict, beta_down: float) -> tuple[Candidate, float]:
-    """The candidate as edited in its tab (legs' OTM / tenor / hold, premium per roll, monetize multiple,
-    rebalance; the sidebar's rebalance overrides) and the overlay coverage (downside beta by default)."""
+    """The candidate as edited in its tab (legs' OTM / tenor / hold, premium a month, purchases a month, the two selling
+    rules, rebalance; the sidebar's rebalance overrides) and the overlay coverage (downside beta by default)."""
     cover = common.coverage(beta_down)
     st.caption(c.note)
     if s["rebalance"] == "preset":
@@ -144,20 +145,33 @@ def edit(c: Candidate, s: dict, beta_down: float) -> tuple[Candidate, float]:
     if spec.mode == "premium":
         # the composite and an "events" calendar have no reset between rolls: the budget follows the haven's current value
         at_reset = spec.budget_base == "anchor" and c.kind != "composite" and reb != "events"
-        frac = col[0].number_input("Premium per roll (% of the haven)", 0.1, 100.0, spec.premium_frac * 100,
+        frac = col[0].number_input("Premium a month (% of the haven)", 0.1, 100.0, spec.premium_frac * 100,
                                    key=f"{c.key}:premium", **common.KEEP,
-                                   help="Spent on new options at every roll, as a share of the money in the haven"
+                                   help="Spent on new options every month, as a share of the money in the haven"
                                         + (", as it stood at the last reset." if at_reset else "."))
         spec = replace(spec, premium_frac=frac / 100)
     else:
         common.follow(f"{c.key}:coverage", cover)
         cover = col[0].number_input("Coverage (x the portfolio)", 0.01, 3.0, key=f"{c.key}:coverage",
                                     **common.KEEP, help="Defaults to the portfolio's downside beta.")
+    buys, sell_pct = spec.buys_per_month, 0.0
+    if spec.mode == "overlay" or spec.budget_base == "anchor":  # a budget of cash is spent at once
+        buys = col[1].number_input("Purchases a month", 1, 21, buys, key=f"{c.key}:buys", **common.KEEP,
+                                   help="Splits the month's purchase into equal parts on evenly spaced days. With only one, "
+                                        "the result hangs on which day it is.")
+    if sleeves.sliceable(spec):
+        sell_pct = col[0].number_input(
+            "Crash sales from (% of the way to the strike)", 0.0, 100.0, (spec.sell_from or 0.0) * 100, 5.0,
+            key=f"{c.key}:slices", **common.KEEP, help=(
+                "In a crash, sells each put in five equal parts as the S&P 500 falls from this share of the way to its strike "
+                "down to the strike. The money buys your portfolio. 100 = all at the strike. 0 = hold to the scheduled sale."))
     mon = col[1].number_input("Take profit at (x cost)", 0.0, 100.0, spec.monetize_mult or 0.0,
                               key=f"{c.key}:monetize", **common.KEEP,
-                              help="Sells an option once it is worth this many times what it cost. 0 = never; "
-                                   "otherwise above 1.")
-    return replace(c, spec=replace(spec, monetize_mult=mon or None), rebalance=reb), cover
+                              help="Sells an option once it is worth this many times what it cost and buys a new one. 0 = "
+                                   "never; otherwise above 1. Not together with crash sales.")
+    return replace(c, spec=replace(spec, buys_per_month=int(buys), sell_from=sell_pct / 100 or None,
+                                   monetize_mult=mon or None),
+                   rebalance=reb), cover
 
 
 p, core = common.require_portfolio("Candidates")
