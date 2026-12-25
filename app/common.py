@@ -464,11 +464,13 @@ def reason(row: dict) -> str:
     return f"{failed} of {len(checks)} checks failed" if failed else ""
 
 
-def verdict_card(col: DeltaGenerator, label: str, bp: float, verdict: str, why: str = "", about: str | None = None) -> None:
-    """A metric card with a haven's change in growth and, in the verdict's colour, the verdict and a few words of why."""
+def verdict_card(col: DeltaGenerator, label: str, bp: float, verdict: str, why: str = "", about: str | None = None,
+                 note: str | None = None) -> None:
+    """A metric card with a haven's change in growth and, in the verdict's colour, the verdict and a few words of why.
+    `note`: a few muted words on a line under them."""
     word = VERDICT[verdict]
     col.metric(label, signed(bp, "+.0f") + " bp", f"{word}: {why}" if why else word, delta_color=VERDICT_COLOUR[word],
-               delta_arrow="off", help=about)
+               delta_arrow="off", delta_description=note, help=about)
 
 
 def plot(fig: go.Figure, about: str | None = None, key: str | None = None) -> None:

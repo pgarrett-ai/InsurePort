@@ -3,9 +3,10 @@ returns a titled plotly Figure with the expected traces on tiny inputs (axis tit
 text on every trace, the frontier's stacked max-DD panel instead of a second scale and its T-bill
 overlay clipped to the sleeve's weights, the shaded rejection region and regime bins, the back-test
 hatching); edited candidates round-trip through dataclasses.astuple (the cache keys); uploads over
-1 MB or not UTF-8 are refused; the Overview opens without calling a loader, its slider moves its sentence and its
-written claims hold in the case study's tables; the live pages open on the preloaded S&P 500 sample, and choices,
-edited tables and an upload survive a page switch while a new portfolio brings its own shortlist and coverage; the
+1 MB or not UTF-8 are refused; the Overview opens without calling a loader, its slider moves its sentence, its put
+cards show their yearly spend and its written claims hold in the case study's tables; the live pages open on the
+preloaded S&P 500 sample, and choices, edited tables and an upload survive a page switch while a new portfolio brings
+its own shortlist and coverage; the
 Portfolio page builds a preset (weights or shares, valued at the
 last prices) into session state, lists unknown tickers instead of building, keeps extra cash in its
 unit across presets and proxy-fills a late ticker when asked; pages without a portfolio stop with a
@@ -437,6 +438,14 @@ def test_overview_opens_without_market_data(monkeypatch):
     assert rules["Growth (bp)"].tolist() == [":red[-163]", ":red[-113]", ":red[-87]"]
     assert rules["a day late (bp)"].tolist() == [":red[-163]", ":red[-143]", ":red[-115]"]
     assert rules["Q1 2020"].tolist() == [":green[+15.7%]", ":green[+22.4%]", ":green[+27.4%]"]
+
+
+def test_put_cards_show_what_they_spend_a_year():
+    """The two put cards' sizes do not compare: 3.33% is a fund that spends 6% of itself a month, 0.5% is spent whole every
+    month. Side by side, the dearer hedge read as the smaller one."""
+    at = AppTest.from_file(str(APP / "streamlit_app.py"), default_timeout=TIMEOUT).run()
+    spend = {m.label: re.findall(r"[\d.]+%", m.proto.delta_description) for m in at.metric[:4]}
+    assert list(spend.values()) == [["2.4%"], ["6%"], [], []], spend  # 12 x 6% x 3.33%, 12 x 0.5%; the others buy no puts
 
 
 def test_overview_words_match_the_published_tables():

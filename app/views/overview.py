@@ -43,12 +43,13 @@ common.quote_line(strip, "S&P 500 TR 100%", {"CAGR": f"{growth:+.2%}", "Max draw
 with common.panel("Growth change a year, four hedges", common.VERDICT_HELP):
     row = common.cards()
 for k, (label, about) in CARDS.items():
-    best = common.pct(tested.at[k, "w_star"])
+    best, size, spec = common.pct(tested.at[k, "w_star"]), common.pct(points.at[k, "w_eval"]), catalog.CANDIDATES[k].spec
     common.verdict_card(
-        row, f"{label}, {common.pct(points.at[k, 'w_eval']) * 100:.3g}%{' in hindsight' * (best > 0)}",
+        row, f"{label}, {size * 100:.3g}%{' in hindsight' * (best > 0)}",
         points.at[k, "d_cagr_bp"], points.at[k, "verdict"], common.reason(tested.loc[k].to_dict() | {"w_star": best}),
         f"{about}{' The weight is the best one over this same history.' * (best > 0)} Change in compound growth, basis "
-        "points a year. 100 bp = 1%.")
+        f"points a year. 100 bp = 1%.{' Spends: the share of the portfolio paid for puts, before any payoff.' * bool(spec)}",
+        f"spends **{12 * spec.premium_frac * size * 100:.3g}%** a year" if spec else None)  # both put presets buy every month
 
 w, cost = points.at[HEDGE, "w_eval"], points.at[HEDGE, "d_cagr_bp"] / 1e4
 bars, side = st.columns([3, 2])
