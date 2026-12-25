@@ -12,7 +12,7 @@
   font-size: 12px;
 }
 [data-testid="stMarkdownContainer"] :is(p, li) { line-height: 1.4; }
-[data-testid="stMarkdownContainer"] strong { color: var(--value); }
+:is([data-testid="stMarkdownContainer"], [data-testid="stCaptionContainer"]) strong { color: var(--value); }
 [data-testid="stMain"] [data-testid="stMarkdownContainer"] :is(p, li) { max-width: 84ch; }
 [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p { color: var(--quiet); opacity: 1; }
 
@@ -78,6 +78,8 @@ h2, h2 * { color: var(--value); }
 [data-testid="stMetricValue"] { color: var(--value); padding: 0; line-height: 1.4; }
 [data-testid="stMetricDelta"], [data-testid="stMetricDelta"] * { background: none; padding: 0; }
 [data-testid="stMetricDelta"] [data-testid="stMarkdownContainer"] p { white-space: normal; }
+/* the note on a line of its own: beside the verdict, a narrow card cuts it off */
+div:has(> [data-testid="stMetricDeltaDescription"]) { flex-direction: column; align-items: start; gap: 0; }
 
 /* tables */
 [data-testid="stTable"] :is(td, th) { padding: 2px var(--pad); border-color: var(--line); }
