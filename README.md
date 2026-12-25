@@ -7,13 +7,13 @@ Does portfolio insurance raise this portfolio's compound growth rate? InsurePort
 ## What it does
 
 - **Diagnostics.** CAGR against the arithmetic mean and the volatility tax between them, drawdowns and time under water, beta and downside beta to the S&P 500, returns over the named crash windows inside the sample (11 are defined, 1987 to 2025; the 1990 panel holds 10), concentration (HHI, effective number of holdings) and the SPX / XSP put notional that would hedge the downside beta.
-- **Candidate sleeves.** A catalog of 20 editable presets: 19 safe havens sorted into the book's archetypes (insurance, alpha, store of value) and a 60/40 reference row. The havens are far out-of-the-money SPX put programs (a Universa-style 96.67/3.33 model portfolio, the *Dao of Capital* ch. 9 prototype), a put spread, a protective put, a collar, the real Cboe PPUT, PPUT3M, CLL and VXTH index levels, Cambria's TAIL ETF and a TAIL proxy rebuilt from its filings, T-bills, Treasuries, gold, S&P 500 trend following and a managed-futures ETF. A shortlist is suggested from the diagnostics.
+- **Candidate sleeves.** A catalog of 20 editable presets: 19 safe havens sorted into the book's archetypes (insurance, alpha, store of value) and a 60/40 reference row. The havens are far out-of-the-money SPX put programs (a Universa-style 96.67/3.33 model portfolio and Deep OTM puts 99.5/0.5, after *Dao of Capital* ch. 9), a put spread, a protective put, a collar, the real Cboe PPUT, PPUT3M, CLL and VXTH index levels, Cambria's TAIL ETF and a TAIL proxy rebuilt from its filings, T-bills, Treasuries, gold, S&P 500 trend following and a managed-futures ETF. A shortlist is suggested from the diagnostics.
 - **When to sell.** A put is worth most near the low of a crash. The Universa-style presets sell each put in fifths on the way down to its strike and buy the portfolio with the money. The Stress lab sets that rule against never selling early and against waiting for the strike. The rule was designed on US crashes, then run unchanged on 19 other stock indices ([`figures/selling_rules.md`](figures/selling_rules.md)).
-- **The three tests.** The historical frontier: the portfolio holds (1 - w) of the core and w of the sleeve for every w on a grid, and the CAGR-maximizing weight w* is the empirical Kelly choice. The bootstraps: a stationary block bootstrap of the paired portfolios and the book's 25-year annual bootstrap. The dice: Spitznagel's regime engine on calendar-year S&P 500 returns since 1928, with the Kelly weight and the crash frequency at which a hedge breaks even.
+- **The three tests.** The historical frontier: the portfolio holds (1 - w) of the core and w of the sleeve for every w on a grid, and the CAGR-maximizing weight w* is the empirical Kelly choice. The bootstraps: a stationary block bootstrap of the paired portfolios and the book's 25-year annual bootstrap. The crash odds (the book's dice): Spitznagel's regime engine on calendar-year S&P 500 returns since 1928, with the Kelly weight and the crash frequency at which a hedge breaks even.
 - **The critics' tests.** Hold less equity instead: the sleeve against the T-bill frontier at the same maximum drawdown and at the same CAGR (AQR's test). The sleeve on its own: CAGR, Sharpe ratio, alpha and beta. Purchase days: the same strategy bought on other days of the month. Pricing sensitivity: the wing slope, the volatility risk premium, the spread, the purchase day and late crash sales, one at a time (the case study adds the slope's SKEW sensitivity). Hold more equity: the hedge financed on top of a fully invested core.
 - **Real option data adapter.** A purchased end-of-day SPX chain (historicaloptiondata.com, Cboe DataShop, ORATS or OptionMetrics IvyDB layouts) is read into one schema. Option sleeves then open listed contracts and price from its quotes, and fall back to the model only where a quote is missing.
 
-Each candidate ends with a verdict: cost-effective (robust), cost-effective (fragile), not cost-effective, or insufficient history.
+Each candidate ends with a verdict: Pass, Fragile, Fail or Too short. The case study's tables call them cost-effective (robust), cost-effective (fragile), not cost-effective and insufficient history.
 
 ## Case study
 
@@ -21,7 +21,11 @@ Each candidate ends with a verdict: cost-effective (robust), cost-effective (fra
 
 ## Screens
 
-The app's charts and the case study's figures come from the same chart builders (`src/insureport/charts.py`); the app draws them in its dark theme. These are case-study figures, one per page that draws charts.
+**Overview.** The page the app opens on, drawn from the case study's tables: what four hedges did to the S&P 500's growth, how the 19 havens compare, and how often crashes would have to come for the Universa-style puts to pay.
+
+![The app's Overview page: a card for each of four hedges, a bar chart of 19 havens and a crash-frequency slider](figures/app_overview.png)
+
+The next four are case-study figures, one for each of the other pages that draw charts. The app draws its own charts with the same builders (`src/insureport/charts.py`), in its dark theme.
 
 **Diagnostics.** Growth of 1 dollar in the three case-study cores (log scale).
 
@@ -39,7 +43,7 @@ The app's charts and the case study's figures come from the same chart builders 
 
 ![PPUT replica against the Cboe index](figures/cs_09_replication_pput.png)
 
-The Overview page draws its two charts from the case study's tables, and the Portfolio page is a holdings editor with no chart.
+The Portfolio page is a holdings editor with no chart.
 
 ## Stack
 
@@ -61,7 +65,7 @@ streamlit run app/streamlit_app.py
 
 The app opens on an Overview: the case study's answer, what the Universa-style hedge cost and bought, and a slider for how often crashes would have to come for it to pay. It reads committed files only, so it needs no network. The live pages (Portfolio, Diagnostics, Candidates, Stress lab) open on the S&P 500 and work on any portfolio: pick a sample on the Portfolio page or upload a CSV with a `ticker` column and either `weight` or `shares` (a `CASH` row is cash; at most 50 rows and 1 MB), click **Build portfolio**, then work through Diagnostics, Candidates and Stress lab. An **i** button beside a figure says how it is worked out. The settings sidebar holds the dates, the drawdown cap, costs, funding and the pricing knobs.
 
-The first run downloads the market panel (13 series from Yahoo Finance, Cboe and FRED) into `data/`, which is gitignored; the haven ETFs and your tickers follow as the pages need them. Each series is refreshed after 20 hours. When a download fails the app uses the cached copy and logs a warning.
+The first page you open after the Overview downloads the market panel (13 series from Yahoo Finance, Cboe and FRED) into `data/`, which is gitignored; the haven ETFs and your tickers follow as the pages need them. Each series is refreshed after 20 hours. When a download fails the app uses the cached copy and logs a warning.
 
 To use real option prices, put a vendor CSV or zip in `data/chains/` and pick it on the Candidates page.
 
@@ -82,14 +86,14 @@ python scripts/case_study.py        # CASE_STUDY.md's tables and figures: figure
 pytest -q
 ```
 
-415 tests, offline by construction. `tests/conftest.py` sets `INSUREPORT_OFFLINE=1`, which makes both network seams in `src/insureport/data.py` raise, and points the cache at a temporary directory. I/O is monkeypatched, the market tests run on a committed 2018-2019 fixture panel, and each Streamlit page has a smoke test through `streamlit.testing`. The suite runs in about a minute.
+More than 400 tests, offline by construction. `tests/conftest.py` sets `INSUREPORT_OFFLINE=1`, which makes both network seams in `src/insureport/data.py` raise, and points the cache at a temporary directory. I/O is monkeypatched, the market tests run on a committed 2018-2019 fixture panel, and each Streamlit page has a smoke test through `streamlit.testing`. The suite runs in about a minute.
 
 ## Data sources and coverage
 
 | Series | Source | First date | Note |
 |---|---|---|---|
 | S&P 500 price `^GSPC` (close and open) | Yahoo Finance | 1927 | The market panel runs on its trading days from 1990. The open stands in for Cboe's AM settlement value. |
-| S&P 500 total return `^SP500TR` | Yahoo Finance | 1988 | The equity leg of every core and replica. |
+| S&P 500 total return `^SP500TR` | Yahoo Finance | 1988 | The equity leg of the S&P 500 and 60/40 cores and of every replica. The tech core holds its own stocks and uses this series before their first prices. |
 | VIX, SKEW | Cboe | 1990 | |
 | VIX9D | Cboe | 2011-01-04 | Regression-filled from VIX before. |
 | VIX3M | Yahoo Finance `^VIX3M` | 2006-07-17 | Cboe's own CSV starts in 2009. Regression-filled from VIX before. |
@@ -100,13 +104,15 @@ pytest -q
 | TLT, IEF, GLD, AGG, TAIL, DBMF, your tickers | Yahoo Finance (adjusted close) | 2002-07-30, 2002-07-30, 2004-11-18, 2003-09-29, 2017-04-06, 2019-05-08 | |
 | S&P 500 calendar-year total return, CPI-U | Damodaran (NYU Stern); FRED `CPIAUCNS` | 1928 | Packaged as `src/insureport/sp500_annual.csv`. |
 
-No synthetic option is priced before 1990. Before the Treasury ETFs start in 2002, Treasuries are covered only by a 10-year par-bond proxy on DGS10, and there is no gold before 2004-11-18. [METHODOLOGY.md, section 2](METHODOLOGY.md#2-data) gives the endpoints, the panel construction and the known glitches.
+The app and the case study price no option before 1990. The crash-sale test is the one exception ([METHODOLOGY.md, section 5.11](METHODOLOGY.md#511-the-evidence-for-crash-sales)): it runs on the S&P 500 from 1929 and on 19 other stock indices from Yahoo Finance. For the S&P 500 it uses FRED's VXO from 1986 to 1989 and the VIX from 1990. Before 1986, and on the 19 other indices, it estimates the VIX from the index's own moves.
+
+Before the Treasury ETFs start in 2002, Treasuries are covered only by a 10-year par-bond proxy on DGS10, and there is no gold before 2004-11-18. [METHODOLOGY.md, section 2](METHODOLOGY.md#2-data) gives the endpoints, the panel construction and the known glitches.
 
 ## How the option prices are made and validated
 
 Each SPX option is priced with Black-Scholes-Merton at an implied volatility read from a surface rebuilt every day from the Cboe VIX term structure (VIX9D, VIX, VIX3M, VIX6M and VIX1Y as variance-swap pillars) and the Cboe SKEW index. The smile is a straight line in standardized moneyness. Its slope, the slope's response to SKEW and its level at the money are fitted to 1.5 million end-of-day quotes of options on SPY, the S&P 500 ETF, from 2008 to 2025. Fitted on either half of those years, it prices the other half as well as a fit on that half does. The slope is capped so put prices never fall as the strike rises.
 
-Two checks use data the fit did not see. Replicas of Cboe's PPUT, PPUT3M and CLL strategy indices, built from model prices under Cboe's conventions, are compared with the real index levels against tolerances written down before the first run. They cover puts 5% to 10% out of the money. For puts 25% to 35% out of the money, a second source's SPY quotes of 2010 to 2023 put the model 3% too cheap in the median, from 20% too cheap in 2018 to 17% too dear in 2013. The quote files are not redistributed here.
+Two more checks use other data. Replicas of Cboe's PPUT, PPUT3M and CLL strategy indices, built from model prices under Cboe's conventions, are compared with the real index levels against tolerances written down before the first run. The fit did not use those levels. The replicas cover puts 5% to 10% out of the money. For puts 25% to 35% out of the money with 45 to 100 days left, a second vendor's SPY quotes of 2010 to 2023 put the model 3% too cheap in the median, from 20% too cheap in 2018 to 17% too dear in 2013. Those quotes were kept out of the fit, but they are on the same SPY options, in years the fit covers. The quote files are not redistributed here.
 
 | Target | Window | Tracking error (limit) | dCAGR (absolute limit) | Hedge-P&L correlation (limit) | Result |
 |---|---|---|---|---|---|
@@ -123,7 +129,7 @@ Monthly returns, replica minus index; from `figures/validation_table.md`, writte
 - **The crash-sale rule leans on few crashes.** It was fixed on crashes before 2008, but with 2008 and 2020 already known. Without 1987, 2008 and 2020 its average gain on the 19 other indices falls from 62 to 35 bp a year. A sale made one day late gives back 30 of its 50 bp on the S&P 500 since 1990.
 - **AM settlement and fills.** Cboe settles at the AM Special Opening Quotation and fills at an intraday VWAP; the replicas use the `^GSPC` open and closing marks. On 175 of the 312 PPUT roll days from 1990 to 2015 Yahoo's open equals the previous close.
 - **Volatility risk premium.** Options are priced at the variance-swap level (nu = 1). Pricing at 0.8 times it moves the Universa-style sleeve from -113 bp to +140 bp.
-- **Path dependence.** Over four choices of purchase day the *Dao* preset, which buys once a month, runs from -474 to -294 bp at a 0.50% weight. The Universa-style sleeve buys every week and runs from -118 to -108 bp (case study t06c).
+- **Path dependence.** Over four choices of purchase day the Deep OTM preset (`dao_ch9` in the tables), which buys once a month, runs from -474 to -294 bp at a 0.50% weight. The Universa-style sleeve buys every week and runs from -118 to -108 bp (case study t06c).
 - **Few crashes.** The options era since 1990 holds three crash years (S&P 500 down 15% or more). Bootstraps resample these events; they cannot add new ones.
 - **In-sample w\*.** The weight is chosen on the history it is scored on. The bootstraps, rolling windows, the post-2015 sample and the purchase-day sweep are guardrails, not proof.
 - **Survivorship and hindsight.** A portfolio of today's holdings carries survivorship, and the presets come from descriptions published after the fact.
