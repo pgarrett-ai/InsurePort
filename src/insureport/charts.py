@@ -37,14 +37,15 @@ STATUS = {"cost-effective (robust)": "#0ca30c", "cost-effective (fragile)": "#fa
 
 def use_terminal_colours() -> None:
     """Switch every builder in this process to the app's palette, chosen for its black screen (the case study's
-    figures are drawn on white): amber first, green and red for gains and losses. Checked as SERIES is, on #000000:
-    worst adjacent dE 11.4, all above 3:1."""
+    figures are drawn on white). Green and red are for gains and losses and yellow for a verdict to check, so no series
+    wears them. Checked as SERIES is, on the panels' #0a0a0a: worst adjacent dE 12.6, all above 3:1; amber and cyan are
+    lighter than the validator's band, as the look asks."""
     # ponytail: module globals, one palette per process; pass a palette to the builders if one ever draws both
     global SERIES, UP, NEG, NEUTRAL, GRID, BAND, STATUS
-    SERIES = ("#d98200", "#3987e5", "#1f9e78", "#b863c6")  # amber, blue, teal, violet
-    UP, NEG, NEUTRAL, GRID = "#2fa866", "#f0473e", "#9aa4b0", "rgba(154, 164, 176, 0.22)"
-    BAND = ("rgba(217, 130, 0, 0.20)", "rgba(217, 130, 0, 0.42)")
-    STATUS = {"cost-effective (robust)": UP, "cost-effective (fragile)": "#ffa028", "not cost-effective": NEG,
+    SERIES = ("#ffb000", "#3987e5", "#4fc3d9", "#b863c6")  # amber, blue, cyan, violet
+    UP, NEG, NEUTRAL, GRID = "#4ade80", "#ff5a4f", "#9c9c9c", "#3a3a3a"
+    BAND = ("rgba(255, 176, 0, 0.16)", "rgba(255, 176, 0, 0.36)")
+    STATUS = {"cost-effective (robust)": UP, "cost-effective (fragile)": "#ffe14d", "not cost-effective": NEG,
               "insufficient history": NEUTRAL}
 
 
@@ -203,22 +204,24 @@ def haven_bars(df: pd.DataFrame) -> go.Figure:
     value at the bar's end."""
     df = df.sort_values("d_cagr_bp", kind="stable")
     df = df.assign(label=[f"{n}, {w * 100:.3g}%" for n, w in zip(df["name"], df["w_eval"])])
+    lo, hi = min(df["d_cagr_bp"].min(), 0), max(df["d_cagr_bp"].max(), 0)
     fig = go.Figure()
     for put, name, colour in ((True, "built from index puts", SERIES[1]), (False, "other havens", SERIES[0])):
         d = df[df["put_based"] == put]
         if len(d):
             fig.add_bar(x=d["d_cagr_bp"], y=d["label"], orientation="h", name=name, width=0.65,
-                        marker={"color": colour, "cornerradius": 4}, text=[f"{v:+.0f}" for v in d["d_cagr_bp"]],
-                        textposition="outside", cliponaxis=False, customdata=d["verdict"],
+                        marker_color=colour, text=[f"{v:+.0f}" for v in d["d_cagr_bp"]],
+                        # the longest loss holds its value: beside it, on a phone, it runs into the haven's name
+                        textposition=["inside" if v == lo and -lo > hi else "outside" for v in d["d_cagr_bp"]],
+                        insidetextanchor="end", insidetextfont_color="#000000", constraintext="none", cliponaxis=False,
+                        customdata=d["verdict"],
                         hovertemplate="%{y} of the portfolio<br>%{x:+.0f} bp a year<br>%{customdata}<extra></extra>")
     _style(fig, "Growth change by haven", "CAGR, bp a year", "haven, weight in the portfolio (%)")
     fig.add_vline(x=0, line_color=NEUTRAL, line_width=1)
-    lo, hi = min(df["d_cagr_bp"].min(), 0), max(df["d_cagr_bp"].max(), 0)
     span = (hi - lo) or 1  # room for the values at the bars' ends, a phone's narrow plot included
     fig.update_xaxes(range=[lo - 0.3 * span, hi + 0.14 * span])
-    fig.update_yaxes(categoryorder="array", categoryarray=df["label"], showgrid=False, ticksuffix="  ")
-    fig.update_layout(barmode="overlay", height=170 + 26 * len(df), margin={"r": 30, "b": 90},
-                      legend={"yref": "container", "yanchor": "bottom", "y": 0, "x": 0, "traceorder": "normal"})
+    fig.update_yaxes(categoryorder="array", categoryarray=df["label"], showgrid=False, ticksuffix=" ")
+    fig.update_layout(barmode="overlay", height=150 + 26 * len(df), margin={"r": 22}, legend={"traceorder": "normal"})
     return fig
 
 

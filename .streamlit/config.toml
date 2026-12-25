@@ -4,32 +4,40 @@ maxUploadSize = 1
 [client]
 toolbarMode = "minimal"
 
-# The rest of the look (function bar, quote line, info buttons) is app/terminal.css; the charts' colours are
-# charts.use_terminal_colours. "monospace" is Source Code Pro, which ships with Streamlit.
+# The Trading terminal look. What the theme cannot reach (panels, strips, 12px everywhere) is app/terminal.css; the
+# charts' colours are charts.use_terminal_colours.
 [theme]
 base = "dark"
-primaryColor = "#ffa028"
+primaryColor = "#ffb000"
 backgroundColor = "#000000"
-secondaryBackgroundColor = "#1b232d"
-textColor = "#e6e6e6"
-linkColor = "#7ab8ff"
-greenTextColor = "#3fcb7e"
-redTextColor = "#ff5a52"
-orangeTextColor = "#ffa028"
-borderColor = "#3a4552"
+secondaryBackgroundColor = "#0a0a0a"
+textColor = "#ffb000"
+linkColor = "#ffb000"
+greenTextColor = "#4ade80"
+yellowTextColor = "#ffe14d"
+redTextColor = "#ff5a4f"
+grayTextColor = "#9c9c9c"
+blueBackgroundColor = "#123a7a"
+blueTextColor = "#ffffff"
+borderColor = "#3a3a3a"
+dataframeBorderColor = "#3a3a3a"
+dataframeHeaderBackgroundColor = "#0a0a0a"
+dataframeHeaderTextColor = "#9c9c9c"
 showWidgetBorder = true
 showSidebarBorder = true
 baseRadius = "none"
-font = "monospace"
+buttonRadius = "none"
+# codeFont names where the font is, font what to use without it (offline): a font with a source takes no fallback
+font = "'IBM Plex Mono', 'Lucida Console', monospace"
+codeFont = "'IBM Plex Mono':https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap"
+# 14 makes the tables, drawn on a canvas CSS cannot reach, 12px (0.875rem); terminal.css sets the rest to 12px
 baseFontSize = 14
-headingFont = "monospace"
-headingFontSizes = ["1.55rem", "1.2rem", "1.1rem", "1rem", "1rem", "1rem"]
+headingFontSizes = ["14px", "12px", "12px", "12px", "12px", "12px"]
 headingFontWeights = [600, 600, 600, 600, 600, 600]
-metricValueFontSize = "1.45rem"
-metricValueFontWeight = 500
-dataframeHeaderBackgroundColor = "#1b232d"
-dataframeHeaderTextColor = "#ffa028"
+metricValueFontSize = "14px"
+metricValueFontWeight = 600
 
 [theme.sidebar]
-backgroundColor = "#000000"
-secondaryBackgroundColor = "#1b232d"
+backgroundColor = "#0a0a0a"
+secondaryBackgroundColor = "#000000"
+headingFontSizes = ["12px", "12px", "12px", "12px", "12px", "12px"]

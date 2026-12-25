@@ -24,9 +24,11 @@ def take_upload() -> None:
     st.session_state["preset"] = f"Uploaded: {f.name}"
 
 
-top = st.container()  # the loaded portfolio's quote line, once Build below has run
-st.title("Portfolio")
-picked, loaded = st.columns([3, 2], gap="large")
+strip = common.page_strip("Portfolio")  # with the loaded portfolio's figures, once Build below has run
+left, loaded = st.columns([3, 2])
+with left:
+    picked = common.panel("Holdings", "Weights (fractions or percent) or share counts. A `CASH` row is cash. Edit any cell, "
+                          "or add a row at the bottom.")
 presets = sorted(p.name for p in common.SAMPLES.glob("*.csv"))
 uploads = st.session_state.get("uploads", {})  # the last valid upload: its name in the picker -> its text
 with picked:
@@ -44,10 +46,8 @@ except ValueError as e:
     st.stop()
 shares = "shares" in holdings
 with picked:
-    st.markdown("#### Holdings", help="Weights (fractions or percent) or share counts. A `CASH` row is cash. Edit any cell, "
-                "or add a row at the bottom.")
     edited = common.kept_editor(holdings, "holdings", f"editor:{source}:{hash(text)}", num_rows="dynamic",
-                                hide_index=True)
+                                hide_index=True, row_height=24)
     c1, c2 = st.columns(2, vertical_alignment="bottom")
 if shares:  # one key per unit: a dollar amount must not carry over as a weight (or back) when the preset changes
     cash = c1.number_input("Extra cash ($)", min_value=0.0, value=0.0, step=1_000.0, key="cash_usd",
@@ -76,13 +76,11 @@ if picked.button("Build portfolio", type="primary", key="build"):
 if "portfolio" in st.session_state:
     p, core = st.session_state["portfolio"], st.session_state["core_r"]
     if len(shown := common.window(core)) >= common.MIN_DAYS:
-        with top:
-            common.portfolio_line(p, shown)
-    with loaded:
-        st.subheader("Loaded portfolio")
+        common.portfolio_line(strip, p, shown)
+    with loaded, common.panel("Loaded portfolio"):
         st.metric("Value", f"${p.value:,.0f}")
-        weights = pd.Series(p.weights, name="weight").rename_axis("ticker").sort_values(ascending=False).to_frame()
-        st.dataframe(weights.style.format("{:.1%}"))
+        weights = pd.Series(p.weights, name="weight").rename_axis("ticker").sort_values(ascending=False).reset_index()
+        common.table(weights.style.format({"weight": "{:.1%}"}), "ticker")
         if st.session_state["proxied"]:
             st.caption(f"S&P 500 as proxy: {', '.join(st.session_state['proxied'])}", help=(
                 "Its returns stand in before each holding's first price. Those years are not the holdings' own history."))

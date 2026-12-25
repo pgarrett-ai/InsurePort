@@ -34,14 +34,14 @@ havens = pd.DataFrame([{"name": c.name + ("*" if points.at[k, "verdict"] == "ins
                        for k, c in catalog.CANDIDATES.items() if c.archetype != "baseline"])
 puts = havens[havens["put_based"]]
 
-common.quote_line("S&P 500 TR 100%", {"CAGR": common.signed(growth),
-                                      "Max drawdown": common.signed(common.pct(core["max_dd"])),
-                                      "Sample": f"{first:%Y-%m-%d} to {last:%Y-%m-%d}"},
-                  "The portfolio every hedge on this page was added to. The other pages load your own.")
-st.title(f"{(puts['d_cagr_bp'] < 0).sum()} of {len(puts)} put hedges cut growth", help=(
+strip = common.page_strip(f"{(puts['d_cagr_bp'] < 0).sum()} of {len(puts)} put hedges cut growth", (
     "Eleven hedges built from S&P 500 index puts, each added to an S&P 500 portfolio. A hedge passes only if the whole "
     "portfolio compounds faster with it. Smaller losses alone are not enough."))
-row = common.cards()
+common.quote_line(strip, "S&P 500 TR 100%", {"CAGR": f"{growth:+.2%}", "Max drawdown": core["max_dd"],
+                                             "Sample": f"{first:%Y-%m-%d} to {last:%Y-%m-%d}"},
+                  "The portfolio every hedge on this page was added to. The other pages load your own.")
+with common.panel("Growth change a year, four hedges", common.VERDICT_HELP):
+    row = common.cards()
 for k, (label, about) in CARDS.items():
     best = common.pct(tested.at[k, "w_star"])
     common.verdict_card(
@@ -51,17 +51,17 @@ for k, (label, about) in CARDS.items():
         "points a year. 100 bp = 1%.")
 
 w, cost = points.at[HEDGE, "w_eval"], points.at[HEDGE, "d_cagr_bp"] / 1e4
-bars, side = st.columns([3, 2], gap="large")
+bars, side = st.columns([3, 2])
 with bars:
     common.plot(charts.haven_bars(havens), key="havens", about=(
         "Each haven at its best weight or, when no weight helps, at the preset's own or the smallest one tested. Each is "
         "measured over the dates it has: gold, for one, from 2004. * Under 10 years of history."))
     with st.expander("Numbers"):
-        st.dataframe(havens.sort_values("d_cagr_bp", ascending=False), hide_index=True, column_config={
-            "name": "haven", "w_eval": st.column_config.NumberColumn("weight", format="percent"),
-            "d_cagr_bp": st.column_config.NumberColumn("growth change (bp a year)", format="%+d"),
+        common.table(havens.sort_values("d_cagr_bp", ascending=False).style.format(
+            {"w_eval": lambda x: f"{x * 100:.3g}%", "d_cagr_bp": "{:+.0f}"}), "name", column_config={
+            "name": "haven", "w_eval": "weight", "d_cagr_bp": "growth change (bp a year)",
             "verdict": st.column_config.Column("verdict", help=common.VERDICT_HELP), "put_based": "index puts"})
-    st.subheader("When to sell the puts", help=(
+    sell = common.panel("When to sell the puts", (
         "A put is worth most near a crash's low and loses it in the rebound. The preset sells each put in fifths, from "
         "half-way between the purchase-day index and the strike down to the strike, and buys the S&P 500 with the money. "
         "Designed on US crashes, the rule was then run unchanged on 19 other stock indices: it beat never selling early in "
@@ -69,7 +69,7 @@ with bars:
         "after its signal."))
     rules = common.case_table("t08b_selling_rules").set_index("rule")
     rules = rules.loc[[catalog.sell_rule(x) for x in (None, catalog.UNIVERSA_SPEC.sell_from, 1.0)]]
-    st.table(pd.DataFrame(
+    sell.table(pd.DataFrame(
         {name: [common.signed(v, "+.0f") for v in rules[k]]
          for name, k in (("Growth (bp)", "d_cagr_bp"), ("a day late (bp)", "d_cagr_day_late_bp"))}
         | {k: [common.signed(common.pct(v), "+.1%") for v in rules[k]] for k in ("2008", "Q1 2020")},
@@ -79,29 +79,29 @@ spx = scenarios.load_sp500_annual()
 sample = spx.loc[first.year + 1 : last.year - 1]  # the full calendar years behind the hedge's returns
 kind = scenarios.regime_of(sample.to_numpy())
 with side:
-    st.subheader("Universa-style puts", help=(
+    past = common.panel("Universa-style puts", (
         f"{w} of the portfolio in a put fund: mostly T-bills, with "
         f"{catalog.UNIVERSA_SPEC.premium_frac * common.pct(w):.2%} of the portfolio spent on puts each month. The rest is in "
         "the S&P 500. The puts soften a sudden crash and cost growth in every other kind of year."))
     crises = common.case_table("t10_scenarios").set_index("window")
     alone, hedged = crises["S&P 500 TR (unhedged)"], crises[f"{HEDGE} at {w}"]
-    st.table(pd.DataFrame(
-        [("Growth a year", common.signed(growth, "+.1%"), common.signed(growth + cost, "+.1%")),
-         *((label, common.signed(common.pct(alone[k]), "+.1%"), common.signed(common.pct(hedged[k]), "+.1%"))
-           for label, k in (("2008", "2008"), ("Q1 2020", "Q1 2020"), ("2022", "2022")))],
+    past.table(pd.DataFrame(
+        [(label, f"{index:+.1%}", common.signed(puts_too, "+.1%", than=index)) for label, index, puts_too in (
+            ("Growth a year", growth, growth + cost),
+            *((k, common.pct(alone[k]), common.pct(hedged[k])) for k in ("2008", "Q1 2020", "2022")))],
         columns=["", "S&P 500", "With puts"]).set_index(""))
-    st.subheader("How solid is this?")
     check = common.case_table("t09_validation").set_index("target")
     rolls = common.case_table("t06c_roll_offsets").query("core == 'spx'").set_index("candidate").loc[HEDGE]
     moved = [int(rolls[f"d_cagr_off{k}_bp"]) for k in range(4)]
     own = points.loc[["pput_idx", "pput3m_idx", "cll_idx"], "d_cagr_bp"]
     gaps, good = check["dcagr"].map(common.pct) * 100, check["passed"] == "yes"
-    c = common.cards()
+    with common.panel("How solid is this?"):
+        c = common.cards()
     c.metric("Option model", common.passes(good), help=(
         "Its copies of Cboe's PPUT and PPUT3M stay within limits set beforehand. Its copy of the collar, CLL, strays too far "
         f"from month to month. Growth against the real indices: {gaps['PPUT']:+.1f}, {gaps['PPUT3M']:+.1f} and "
         f"{gaps['CLL']:+.1f} points a year."))
-    c.metric("Far OTM put prices", ":orange[3% low]", help=(
+    c.metric("Far OTM put prices", ":yellow[3% low]", help=(
         "Against a second source's quotes of S&P 500 ETF puts 25-35% out of the money, 2010-2023, the model is 3% too cheap in "
         "the median: from 20% too cheap in 2018 to 17% too dear in 2013."))
     c.metric("Roll-day luck", f"{min(moved):+d} to {max(moved):+d} bp", help=(
@@ -127,13 +127,14 @@ for name, core_j, haven_j, share in (
     gain[name] = (sweep.iloc[:, 1] - sweep.iloc[:, 0]) * 1e4
 gain = pd.DataFrame(gain)
 with side:
-    st.subheader("What if crashes came more often?", help=(
+    more = common.panel("What if crashes came more often?", (
         f"A crash year is one with the S&P 500 down 15% or more: {reg.at[0, 'count']} of the {reg['count'].sum()} years from "
         f"{spx.index[0]} to {spx.index[-1]}."))
-    pick = st.slider("Crash years, share of all years", 0, 40, round(crash * 100), format="%d%%", key="crash_share",
-                     **common.KEEP)
+    pick = more.slider("Crash years, share of all years", 0, 40, round(crash * 100), format="%d%%", key="crash_share",
+                       **common.KEEP)
     now = crash if pick == round(crash * 100) else pick / 100  # the untouched slider means the actual share, unrounded
-    c = common.cards()
+    with more:
+        c = common.cards()
     for name in gain:
         c.metric(name, common.signed(np.interp(now, grid, gain[name]), "+.0f") + " bp",
                  help=f"Change in growth a year if {now:.0%} of years were crash years.")

@@ -32,6 +32,7 @@ import base64
 import json
 import re
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -221,6 +222,10 @@ def test_chart_units_and_shapes():
     assert list(two.text) == ["a", "b", "c"] and list(two.textposition)[:2] == ["bottom center", "top center"]
     assert common.delta(-0.3, "bp") == {"delta": "+0 bp", "delta_color": "off", "delta_arrow": "off"}
     assert common.delta(-3.2, "bp") == {"delta": "-3 bp"}
+    # green and red say better and worse than something: a smaller loss is green, a gap that prints as zero plain
+    assert common.signed(0.012) == ":green[+1.20%]" and common.signed(-0.00001) == "-0.00%"
+    assert common.signed(-0.29, "+.1%", than=-0.37) == ":green[-29.0%]"
+    assert common.signed(0.098, "+.1%", than=0.109) == ":red[+9.8%]" and common.signed(0.1, "+.1%", than=0.1) == "+10.0%"
     # the bars: best on top, the weight in the label, the value at the end
     puts, other = f["havens"][0].data
     assert list(f["havens"][0].layout.yaxis.categoryarray) == ["Puts, 3.33%", "T-bills, 5%"]
@@ -255,6 +260,18 @@ def test_chart_units_and_shapes():
     assert f["tornado"][0].layout.barmode == "group"
     w_tornado = charts.tornado(pd.DataFrame({"low": [0.0], "high": [0.01]}, index=["m"]), "w*", xfmt=".2%")
     assert w_tornado.layout.xaxis.tickformat == ".2%" and "%{x:+.2%}" in w_tornado.data[0].hovertemplate
+
+
+def test_the_look_has_one_set_of_colours():
+    """The theme, the stylesheet and the charts each hold the colours they need: a change to one must reach the others."""
+    theme = tomllib.loads((ROOT / ".streamlit" / "config.toml").read_text(encoding="utf-8"))["theme"]
+    css = dict(re.findall(r"--(\w+): (#\w+);", (APP / "terminal.css").read_text(encoding="utf-8")))
+    assert css["text"] == theme["textColor"] == theme["primaryColor"] == charts.SERIES[0]
+    assert css["quiet"] == theme["grayTextColor"] == charts.NEUTRAL and css["line"] == theme["borderColor"] == charts.GRID
+    assert css["panel"] == theme["secondaryBackgroundColor"] and css["title"] == theme["blueBackgroundColor"]
+    assert theme["greenTextColor"] == charts.UP and theme["redTextColor"] == charts.NEG
+    assert theme["yellowTextColor"] == charts.STATUS["cost-effective (fragile)"]
+    assert not set(charts.STATUS.values()) & set(charts.SERIES)  # they mean better, worse and check
 
 
 # ---------------------------------------------------------------- app, part (a)
@@ -411,7 +428,7 @@ def test_overview_opens_without_market_data(monkeypatch):
     # the untouched slider is the actual share: the published +41 and -109 bp (table t07c)
     ideal, puts = "Ideal insurance, 3%", "Universa-style puts, 3.33%"
     assert cards()[ideal] == ":green[+41] bp" and cards()[puts] == ":red[-109] bp"
-    assert cards()["Option model"] == ":orange[2 of 3 pass]" and cards()["Roll-day luck"] == "-118 to -108 bp"
+    assert cards()["Option model"] == ":yellow[2 of 3 pass]" and cards()["Roll-day luck"] == "-118 to -108 bp"
     at.slider(key="crash_share").set_value(40).run()
     assert not at.exception and cards()[puts].startswith(":green[+")
     # when to sell the puts: the preset's rule between its two extremes, on the day and a day late
@@ -625,8 +642,8 @@ def _charts(node: Any) -> int:
 
 
 def _hover(at: AppTest, title: str) -> str:
-    """The help text of the page's markdown heading that holds `title`."""
-    return next(m.proto.help for m in at.markdown if title in m.value)
+    """The help text of the page's panel whose title holds `title`."""
+    return next(h.proto.help for h in at.header if title in h.value)
 
 
 def test_a_budget_of_cash_offers_no_split_of_the_month(patched):
@@ -669,7 +686,7 @@ def test_candidates_page_evaluates_into_a_ranked_table(patched):
     assert set(ranked["candidate"]) == {CANDIDATES[k].name for k in ev}  # names, not keys
     assert any("critic_sleeve_sharpe" in t.columns for t in tables)  # the critic's scorecard
     # two years of fixture judge nothing; the T-bill comparisons come with the weight they are read at
-    assert "0 pass, 0 fragile, 0 fail, 3 too short" in [h.value for h in at.subheader]
+    assert "0 pass, 0 fragile, 0 fail, 3 too short" in [h.value for h in at.header]
     # the three denominators (option sleeves): the premium one for the premium-mode sleeve, n/a for an overlay
     den = next(t for t in tables if "net return on premium" in t.columns).set_index("candidate")
     a = ev["universa_model"]["args"]
@@ -773,7 +790,7 @@ def test_stress_lab_tabs_render(patched):
     assert _charts(frontier) == 1 and len(frontier.metric) >= 4  # the T-bill comparisons as metric cards
     assert _charts(boot) == 0 and any("2 rebalance periods" in c.value for c in boot.caption)  # two years: no fans
     assert len(boot.dataframe) == 1 and any("one full calendar year, 2019" in c.value for c in boot.caption)
-    bt = boot.dataframe[0].value
+    bt = boot.dataframe[0].value.set_index("years drawn")
     assert bt.index.tolist() == ["as it happened", "years reshuffled", "no crash years"] and np.isfinite(bt["cagr_p50"]).all()
     assert _charts(dice) == 3  # the regime frequencies, the dice and the crash-frequency sweep
     assert _charts(robust) == 0 and len(robust.dataframe) == 3  # decades, roll days, selling rules; no 10-year window
@@ -787,9 +804,10 @@ def test_stress_lab_tabs_render(patched):
     w_s, table = catalog.w_eval(row), row["_table"]
     assert w_s == catalog.W_UNIVERSA  # the headline's weight on every tab, not the smallest one tested
     base = (table.at[w_s, "cagr"] - table.at[0.0, "cagr"]) * 1e4  # dCAGR at w_s, bp/yr
-    offs = robust.dataframe[1].value.iloc[:, 0]  # each offset rebuilds the sleeve: path dependence shows
+    # each offset rebuilds the sleeve: path dependence shows
+    offs = robust.dataframe[1].value.set_index("rolled later by (business days)").iloc[:, 0]
     assert offs.index.tolist() == [0, 1, 2, 3] and offs.nunique() == 4 and offs[0] == pytest.approx(base)
-    sold = robust.dataframe[2].value  # the same puts under other selling rules, the haven's own marked
+    sold = robust.dataframe[2].value.set_index("puts sold")  # the same puts under other selling rules, the haven's own marked
     assert sold.index.tolist() == ["never early", "in fifths from 25% of the way", "in fifths from 50% of the way (as set)",
                                    "in fifths from 75% of the way", "all at the strike"]
     assert sold.columns.tolist() == ["growth (bp)", "in crashes", "calm years"]  # short enough to fit beside the sidebar
@@ -916,7 +934,7 @@ def test_a_verdict_comes_with_its_reason(patched, monkeypatch):
     at = _seeded("candidates").run()
     at.multiselect(key="picks").set_value(["gold", "tbills"]).run()
     at.button(key="evaluate").click().run()
-    assert not at.exception and "0 pass, 1 fragile, 1 fail" in [h.value for h in at.subheader]
+    assert not at.exception and "0 pass, 1 fragile, 1 fail" in [h.value for h in at.header]
     why = next(t.value for t in at.dataframe if "crash_change" in t.value.columns).set_index("candidate")["why"]
     assert why[CANDIDATES["gold"].name] == "1 of 2 checks failed"
     row = {"verdict": "cost-effective (fragile)", "w_star": 0.1,
@@ -1034,7 +1052,7 @@ def test_stress_lab_rolling_windows_fill_on_a_long_sample(patched, monkeypatch):
 
 def _coverage(at: AppTest) -> pd.DataFrame:
     """The Methodology page's data-coverage table."""
-    return next(df.value for df in at.dataframe if "first date in the panel" in df.value.columns)
+    return next(df.value for df in at.dataframe if "first date in the panel" in df.value.columns).set_index("series")
 
 
 def test_methodology_renders_the_validation_table(patched, monkeypatch):
@@ -1081,7 +1099,7 @@ def test_entry_point_sidebar_holds_the_settings(patched):
     s = at.session_state["settings"]
     assert (s["dd_cap"], s["funding"], s["h"], s["m"], s["rebalance"]) == (
         0.30, "carve_out", catalog.H_DEFAULT, pricing.SKEW_MULT, "preset")
-    assert "Option model: :orange[1 of 3 pass]" in [m.value for m in at.sidebar.markdown]  # counted as on the Overview
+    assert "Option model: :yellow[1 of 3 pass]" in [m.value for m in at.sidebar.markdown]  # counted as on the Overview
     # relever needs the leverage toggle: off, the radio is disabled and a relever choice left on it is ignored
     assert at.radio(key="set_funding").disabled
     at.toggle(key="set_leverage").set_value(True).run()

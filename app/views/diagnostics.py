@@ -15,25 +15,25 @@ with st.spinner("Diagnosing the portfolio..."):
 
 nav = metrics.nav_from_returns(core.loc[d["start"] : d["end"]])
 years = metrics.full_year_returns(nav)  # diagnose's mean and tax are over these full calendar years
-c = common.cards("small")  # fixed-width cards: three fit across a 1024 px window
-CARD = 165  # px: one width for every card, so the wrapped rows line up
-c.metric("CAGR", f"{d['cagr']:.2%}", width=CARD, help=f"Compound growth a year. The S&P 500's: {d['spx_cagr']:.2%}.",
+with common.panel("Growth and risk"):
+    c = common.cards()
+c.metric("CAGR", f"{d['cagr']:.2%}", help=f"Compound growth a year. The S&P 500's: {d['spx_cagr']:.2%}.",
          **common.delta((d["cagr"] - d["spx_cagr"]) * 1e4, "bp vs S&P 500"))
-c.metric("Max drawdown", f"{d['max_dd']:.1%}", width=CARD,
+c.metric("Max drawdown", f"{d['max_dd']:.1%}",
          help=f"The deepest fall from a peak. The S&P 500's: {d['spx_max_dd']:.1%}.",
          **common.delta((d["max_dd"] - d["spx_max_dd"]) * 100, "pts vs S&P 500", 1))
-c.metric("Arithmetic mean", "n/a" if years.empty else f"{d['arith']:.2%}", width=CARD,
+c.metric("Arithmetic mean", "n/a" if years.empty else f"{d['arith']:.2%}",
          help="Mean full-calendar-year return: what an average year pays, not what the portfolio compounds.")
-c.metric("Volatility tax", "n/a" if years.empty else f"{d['vol_tax']:.2%}", width=CARD, help=(
+c.metric("Volatility tax", "n/a" if years.empty else f"{d['vol_tax']:.2%}", help=(
     "What swings in value cost: the arithmetic mean minus the compound (geometric) mean." if years.empty else
     f"What swings in value cost: the arithmetic mean minus the compound (geometric) mean, over the {len(years)} full "
     f"calendar years {years.index[0]} to {years.index[-1]}. Half the variance, a common shortcut, gives "
     f"{d['vol_tax_approx']:.2%}. The CAGR card covers every day of the sample, so it can differ a little."))
-c.metric("Time under water", f"{d['tuw']:.0%}", help="Share of days below the running peak.", width=CARD)
-c.metric("Longest recovery", f"{d['longest_recovery_days']:,} days", width=CARD,
+c.metric("Time under water", f"{d['tuw']:.0%}", help="Share of days below the running peak.")
+c.metric("Longest recovery", f"{d['longest_recovery_days']:,} days",
          help="The most calendar days from a peak until the portfolio was back at it.")
-c.metric("Beta", f"{d['beta']:.2f}", width=CARD, help="How far the portfolio moves when the S&P 500 moves 1%.")
-c.metric("Downside beta", f"{d['downside_beta']:.2f}", help="Beta on the S&P 500's down days only.", width=CARD)
+c.metric("Beta", f"{d['beta']:.2f}", help="How far the portfolio moves when the S&P 500 moves 1%.")
+c.metric("Downside beta", f"{d['downside_beta']:.2f}", help="Beta on the S&P 500's down days only.")
 if years.empty:
     st.caption("No full calendar year in the sample")
 
@@ -47,7 +47,7 @@ if s["leverage"]:  # the "hold more equity" comparison: the core levered at rf +
             navs[f"Portfolio levered {L}x"] = metrics.nav_from_returns(levered)
         except ValueError as e:
             st.caption(f"{L}x not shown: {e}")
-left, right = st.columns(2, gap="large")
+left, right = st.columns(2)
 with left:
     common.plot(charts.growth_chart(navs))
 with right:
@@ -59,19 +59,20 @@ if not years.empty:
 
 crashes = d["crashes"]
 if crashes.empty:
-    st.subheader("Crash returns vs the S&P 500")
-    st.info("No complete crash window between these dates")
+    common.panel("Crash returns vs the S&P 500").info("No complete crash window between these dates")
 else:
     common.plot(charts.crash_table_fig(crashes), "Each window runs from the S&P 500's peak to its low. Participation is the "
                 "portfolio's return divided by the index's: 100% means it fell just as far.")
-    shown = crashes.assign(participation=crashes["ret"] / crashes["bench_ret"])
-    st.dataframe(shown.style.format({"start": "{:%Y-%m-%d}", "end": "{:%Y-%m-%d}", "ret": "{:.1%}",
-                                     "bench_ret": "{:.1%}", "participation": "{:.0%}"}),
-                 column_config={"ret": "portfolio", "bench_ret": "S&P 500 TR"})
+    shown = crashes.assign(participation=crashes["ret"] / crashes["bench_ret"]).rename_axis("crash").reset_index()
+    with common.panel("Crash by crash"):
+        common.table(shown.style.format({"start": "{:%Y-%m-%d}", "end": "{:%Y-%m-%d}", "ret": "{:.1%}",
+                                         "bench_ret": "{:.1%}", "participation": "{:.0%}"}),
+                     "crash", column_config={"ret": "portfolio", "bench_ret": "S&P 500 TR"})
 
-concentration, hedging = st.columns(2, gap="large")
-concentration.subheader("Concentration", help="Of the holdings other than cash. An index or a fund counts as one holding. "
-                        "Index puts hedge the market's part of the risk, not a single company's.")
+left, right = st.columns(2)
+with left:
+    concentration = common.panel("Concentration", "Of the holdings other than cash. An index or a fund counts as one holding. "
+                                 "Index puts hedge the market's part of the risk, not a single company's.")
 if set(p.weights) == {"CASH"}:
     concentration.caption("All cash")
 else:
@@ -84,11 +85,10 @@ else:
 
 hedge = d["hedge"]
 floored = " A negative downside beta needs no index puts." if d["downside_beta"] < 0 else ""
-hedging.subheader(f"Index puts for \\${p.value:,.0f}", help=(
-    f"Notional = value x downside beta = \\${p.value:,.0f} x {max(d['downside_beta'], 0.0):.2f}.{floored} One SPX contract "
-    f"covers 100 x the index ({mkt['spx'].dropna().iloc[-1]:,.0f}), one XSP contract a tenth of that. Round to whole "
-    "contracts."))
-with hedging:
+with right, common.panel(f"Index puts for \\${p.value:,.0f}", (
+        f"Notional = value x downside beta = \\${p.value:,.0f} x {max(d['downside_beta'], 0.0):.2f}.{floored} One SPX contract "
+        f"covers 100 x the index ({mkt['spx'].dropna().iloc[-1]:,.0f}), one XSP contract a tenth of that. Round to whole "
+        "contracts.")):
     c = common.cards()
 c.metric("Hedge notional", f"${hedge['notional']:,.0f}")
 c.metric("SPX contracts", f"{hedge['spx_contracts']:.2f}")

@@ -48,11 +48,12 @@ DISCLOSURES = """
 - **Not investment advice.** Not affiliated with Universa Investments, Cboe or Cambria. GPL-3.0.
 """
 
-st.title("Methodology")
-st.table(pd.DataFrame({"rule": METHOD}).rename_axis("term"))
-st.markdown(WRITE_UP)
+common.page_strip("Methodology")
+with common.panel("How a haven is judged"):
+    st.table(pd.DataFrame({"rule": METHOD}).rename_axis("term"))
+    st.markdown(WRITE_UP)
 
-st.header("Option model vs real indices", help=(
+model = common.panel("Option model vs real indices", (
     "The model copies three Cboe option indices it was not fitted to. A copy passes when all three are within "
     "their limits: " + "; ".join(f"{k}: tracking error {t['te']:.1%}, CAGR gap {t['dcagr']:.2%}, correlation {t['corr']:.2f} "
                                  "or more" for k, t in replicate.TOLERANCE.items())
@@ -61,24 +62,24 @@ st.header("Option model vs real indices", help=(
 try:
     s, mkt = common.settings(), common.market()
 except RuntimeError:  # the sidebar has said why
-    st.info("No market data: checks and coverage not shown")
-    st.header("Disclosures")
-    st.markdown(DISCLOSURES)
+    model.info("No market data: checks and coverage not shown")
+    common.panel("Disclosures").markdown(DISCLOSURES)
     st.stop()
 try:
-    with st.spinner("Checking the option model..."):
+    with model, st.spinner("Checking the option model..."):
         v = common.validation_cached(s["m"], s["nu"], 0.0)  # Cboe's fill convention, h = 0 (the sidebar's banner)
 except ValueError as e:  # e.g. an empty Cboe series after a failed first fetch
-    st.warning(f"Validation not available: {e}")
+    model.warning(f"Validation not available: {e}")
 else:
     shown = v[list(VALIDATION)].rename(columns={k: name for k, (name, _, _) in VALIDATION.items()})
     shown.insert(0, "result", np.where(v["passed"], "PASS", "FAIL"))
-    st.dataframe(shown.rename_axis("Cboe index").style
-                 .format({name: fmt for name, fmt, _ in VALIDATION.values()}, na_rep="n/a")
-                 .map(lambda r: f"background-color: {PASS_FAIL[r]}55", subset=["result"]),
-                 placeholder="n/a", column_config={name: st.column_config.Column(help=about)
-                                                   for name, _, about in VALIDATION.values()})
-    st.caption(f"Skew x{s['m']:g}, volatility x{s['nu']:g} (sidebar)")
+    with model:
+        common.table(shown.rename_axis("Cboe index").reset_index().style
+                     .format({name: fmt for name, fmt, _ in VALIDATION.values()}, na_rep="n/a")
+                     .map(lambda r: f"color: {PASS_FAIL[r]}", subset=["result"]),
+                     "Cboe index", column_config={name: st.column_config.Column(help=about)
+                                                  for name, _, about in VALIDATION.values()})
+    model.caption(f"Skew x{s['m']:g}, volatility x{s['nu']:g} (sidebar)")
 LAUNCHED = ("Hatched: levels Cboe back-tested before the index's launch on {}. Shaded: dates before the validation window."
             "{}")
 for which in ("PPUT", "PPUT3M", "CLL"):
@@ -95,16 +96,17 @@ for which in ("PPUT", "PPUT3M", "CLL"):
                     f" Cboe's file jumps on {replicate.SPLICES[which]} with no market move behind it; the levels after that "
                     "are rescaled.") if which in replicate.SPLICES else ""))
 
-st.header("Data coverage", help="First dates in this app's data, which starts in 1990. A series marked as filled is "
-          "estimated from the rest of the VIX term structure before its first date.")
+data = common.panel("Data coverage", "First dates in this app's data, which starts in 1990. A series marked as filled is "
+                    "estimated from the rest of the VIX term structure before its first date.")
 first = mkt.attrs.get("first_dates", {})
-coverage = pd.DataFrame({"source": [SOURCES.get(k, "") for k in first], "first date in the panel": list(first.values()),
+coverage = pd.DataFrame({"series": list(first), "source": [SOURCES.get(k, "") for k in first],
+                         "first date in the panel": list(first.values()),
                          "before it": ["filled from the VIX term structure"
-                                       if mkt[k].first_valid_index() != d else "" for k, d in first.items()]},
-                        index=pd.Index(list(first), name="series"))
-st.dataframe(coverage.style.format({"first date in the panel": lambda d: "none" if pd.isna(d) else f"{d:%Y-%m-%d}"}))
+                                       if mkt[k].first_valid_index() != d else "" for k, d in first.items()]})
+with data:
+    common.table(coverage.style.format({"first date in the panel": lambda d: "none" if pd.isna(d) else f"{d:%Y-%m-%d}"}),
+                 "series")
 for w in mkt.attrs.get("warnings", []):
-    st.caption(f"Data note: {w}")
+    data.caption(f"Data note: {w}")
 
-st.header("Disclosures")
-st.markdown(DISCLOSURES)
+common.panel("Disclosures").markdown(DISCLOSURES)
