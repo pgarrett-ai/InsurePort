@@ -1,41 +1,132 @@
-/* What .streamlit/config.toml's theme cannot reach. Amber names things, white is a value, green and red are only a
-   change's sign; the dark red bar holds the pages. Selectors are Streamlit's data-testid hooks and st-key-* classes. */
+/* The Trading terminal look, where .streamlit/config.toml's theme cannot reach. Amber is the default text, white names
+   things and gives key values, grey is quiet; green and red only mean better and worse, yellow means check. Selectors are
+   Streamlit's data-testid hooks and the st-key-* classes of common.py (panel_*, page_strip). */
 
-/* the pages' bar */
-[data-testid="stHeader"] { background: #8a1a14; }
-[data-testid="stHeader"] a, [data-testid="stHeader"] button, [data-testid="stHeader"] svg { color: #fff; }
-[data-testid="stTopNavLink"][aria-current="page"] { background: #000; }
-[data-testid="stTopNavLink"][aria-current="page"] * { color: #ffa028; }
+:root {
+  --page: #000; --panel: #0a0a0a; --text: #ffb000; --quiet: #9c9c9c; --line: #3a3a3a; --value: #fff;
+  --title: #123a7a; --strip: #a3201a; --gap: 3px; --pad: 6px;
+}
 
-/* names in amber, prose at a readable width */
-[data-testid="stWidgetLabel"] p, [data-testid="stMetricLabel"] p { color: #ffa028; }
+/* one size, but for the page's title and the cards' values (config.toml, 14px); icons keep theirs */
+:root body :not([data-testid="stIconMaterial"], h1, h1 *, [data-testid="stMetricValue"], [data-testid="stMetricValue"] *) {
+  font-size: 12px;
+}
+[data-testid="stMarkdownContainer"] :is(p, li) { line-height: 1.4; }
+[data-testid="stMarkdownContainer"] strong { color: var(--value); }
 [data-testid="stMain"] [data-testid="stMarkdownContainer"] :is(p, li) { max-width: 84ch; }
-[data-testid="stMain"] h3, [data-testid="stMain"] h4 { border-top: 1px solid #3a4552; padding-top: 0.6rem; }
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p { color: var(--quiet); opacity: 1; }
+
+/* the pages' bar: the open page in reverse */
+[data-testid="stHeader"] { background: var(--page); height: 30px; min-height: 30px; }
+[data-testid="stToolbar"] div:has(> div > div > [data-testid="stTopNavLinkContainer"]) { padding: 0 var(--gap); }
+[data-testid="stTopNavLink"] { padding: 3px 8px; }
+[data-testid="stTopNavLink"] * { color: var(--text); }
+[data-testid="stTopNavLink"]:hover { background: var(--line); }
+[data-testid="stTopNavLink"][aria-current="page"] { background: var(--text); }
+[data-testid="stTopNavLink"][aria-current="page"] * { color: #000; font-weight: 600; }
+
+/* panels edge to edge, 3px apart */
+[data-testid="stMainBlockContainer"] { padding: 30px var(--gap) var(--gap); }
+[data-testid="stMain"] :is([data-testid="stVerticalBlock"], [data-testid="stHorizontalBlock"]) { gap: var(--gap); }
+[data-testid="stMain"] [class*="st-key-panel_"] {
+  background: var(--panel); border: 1px solid var(--line); padding: 0 var(--pad) var(--pad); gap: var(--pad);
+}
+:is([class*="st-key-panel_"], [data-testid="stExpanderDetails"]) :is([data-testid="stVerticalBlock"], [data-testid="stHorizontalBlock"]) {
+  gap: var(--pad);
+}
+/* side by side, the last panel of each column runs down to the row's end */
+[data-testid="stColumn"] > [data-testid="stVerticalBlock"] { height: 100%; }
+[data-testid="stColumn"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"]:last-child:has(> [class*="st-key-panel_"]) {
+  flex: 1 0 auto;
+}
+[data-testid="stLayoutWrapper"] > [class*="st-key-panel_"] { height: 100%; }
+
+/* the sidebar is one more panel */
+[data-testid="stSidebarContent"] { padding: 0 var(--pad); scrollbar-gutter: auto; }
+[data-testid="stSidebarHeader"] { height: 30px; margin: 0; }
+[data-testid="stSidebarUserContent"] { padding-bottom: var(--pad); }
+[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: 8px; }
+
+/* the title strips: blue on a panel, the sidebar and an expander, red for the page's state */
+[class*="st-key-panel_"] > [data-testid="stElementContainer"]:first-child,
+[data-testid="stSidebar"] [data-testid="stElementContainer"]:has(h2) {
+  width: calc(100% + 2 * var(--pad)); max-width: none; margin: 0 calc(-1 * var(--pad)); padding: 2px var(--pad);
+  background: var(--title);
+}
+:is(h1, h2) { padding: 0 !important; line-height: 1.5 !important; }
+[data-testid="stHeading"] [data-testid="stMarkdownContainer"] { margin: 0; }
+[class*="st-key-panel_fan"] h2 { min-height: 36px; }  /* two lines, so that the three charts side by side line up */
+h2, h2 * { color: var(--value); }
+[data-testid="stExpander"] details { background: var(--panel); border: 1px solid var(--line); }
+[data-testid="stExpander"] summary { background: var(--title); color: var(--value); min-height: 0; padding: 3px var(--pad); }
+[data-testid="stExpander"] summary * { color: var(--value); }
+[data-testid="stExpanderDetails"] { padding: var(--pad); }
+.st-key-page_strip { background: var(--strip); padding: 3px var(--pad); gap: 2px 18px !important; align-items: center; }
+.st-key-page_strip, .st-key-page_strip * { color: var(--value); }
+
+/* cards: name, value and flag, in aligned cells */
+[data-testid="stMain"] [data-testid="stHorizontalBlock"]:has(> * > [data-testid="stMetric"]) {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--pad) 12px;
+}
+@media (min-width: 640px) {  /* four or eight: rows of four, never one left over; a phone has rows of two */
+  [data-testid="stMain"] [data-testid="stHorizontalBlock"]:has(> :nth-child(4n):last-child > [data-testid="stMetric"]) {
+    grid-template-columns: repeat(auto-fit, minmax(max(110px, 22%), 1fr));
+  }
+}
+[data-testid="stElementContainer"]:has(> [data-testid="stMetric"]) { width: auto !important; }
+[data-testid="stMetricLabel"] p { color: var(--text); white-space: normal; }
+[data-testid="stMetricValue"] { color: var(--value); padding: 0; line-height: 1.4; }
+[data-testid="stMetricDelta"], [data-testid="stMetricDelta"] * { background: none; padding: 0; }
+[data-testid="stMetricDelta"] [data-testid="stMarkdownContainer"] p { white-space: normal; }
+
+/* tables */
+[data-testid="stTable"] :is(td, th) { padding: 2px var(--pad); border-color: var(--line); }
+[data-testid="stTable"] thead th, [data-testid="stTable"] thead th * { color: var(--quiet); font-weight: 400; }
+[data-testid="stTable"] tbody th, [data-testid="stTable"] tbody th * { color: var(--value); font-weight: 400; }
 [data-testid="stTable"] td [data-testid="stMarkdownContainer"] { max-width: none; }  /* Streamlit's is 350px */
-/* the tabs have a rule of their own */
-[data-testid="stTabPanel"] > * > :first-child h4 { border-top: 0; }
-[data-testid="stCaptionContainer"] { opacity: 0.8; }
-[data-testid="stPageLink"] a p { color: #7ab8ff; text-decoration: underline; text-underline-offset: 0.2em; }
-[data-testid="stMultiSelect"] [data-tag] { background: #000; border: 1px solid #ffa028; }
-[data-testid="stMainBlockContainer"] { padding-top: 4.2rem; padding-bottom: 4rem; }
 
-/* the quote line: what is loaded and how it has done */
-.st-key-quote_line { border-bottom: 1px solid #ffa028; padding-bottom: 0.5rem; gap: 0.3rem 1.4rem; }
+/* widgets: an amber name, a white value */
+[data-testid="stWidgetLabel"] { min-height: 0; margin-bottom: 1px; }
+[data-testid="stSlider"] > [data-testid="stWidgetLabel"] { margin-bottom: 10px; }  /* room for the value above the knob */
+[data-testid="stApp"] :is(input, textarea, [data-testid="stDateInputField"] :not(:where([data-focused]))) { color: var(--value); }
+[data-testid="stFileUploaderDropzone"] :is(span, small) { color: var(--quiet); }
+[data-testid="stFileUploaderDropzone"] button * { color: var(--text); }
+@media (pointer: coarse) { [data-testid="stFileUploader"] { margin-bottom: 8px; } }  /* room for the table's toolbar */
+/* square knobs, tracks and radios, which the theme's radius does not reach; a knob that shows on its amber track */
+[data-testid="stSlider"] div:has(> [data-testid="stSliderThumbValue"]), [data-testid="stRadioOption"] div,
+[data-testid="stCheckbox"] div:has(+ [data-testid="stWidgetLabel"]),
+[data-testid="stCheckbox"] div:has(+ [data-testid="stWidgetLabel"]) > div { border-radius: 0; }
+[data-testid="stCheckbox"]:has(input:checked) div:has(+ [data-testid="stWidgetLabel"]) > div { background: var(--page); }
+[data-testid="stMultiSelect"] [data-tag] { background: var(--page); border: 1px solid var(--text); }
+[data-testid="stPageLink"] a p { color: var(--text); text-decoration: underline; text-underline-offset: 0.2em; }
 
-/* a verdict's tag */
-[data-testid="stMetricDelta"], [data-testid="stMetricDelta"] * { border-radius: 0; }
+/* tabs: the open one in reverse */
+[data-testid="stTabs"] [role="tab"] { height: auto; padding: 3px 8px; }
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] { background: var(--text); }
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] * { color: #000; font-weight: 600; }
+[data-testid="stTabPanel"] { padding-top: var(--gap); }
+
+/* messages */
+[data-testid="stAlertContainer"] { padding: 4px var(--pad); }
 
 /* info buttons: an i, with room for a sentence or two */
 [data-testid="stTooltipIcon"] svg { display: none; }
 [data-testid="stTooltipIcon"] button::before {
-  content: "i"; display: grid; place-items: center; width: 1.15rem; height: 1.15rem;
-  border: 1px solid #ffa028; color: #ffa028; font-size: 0.8rem; font-weight: 700; line-height: 1;
+  content: "i"; display: grid; place-items: center; width: 14px; height: 14px;
+  border: 1px solid currentColor; color: var(--text); font-size: 10px; font-weight: 600; line-height: 1;
 }
-[data-testid="stTooltipIcon"] button:is(:hover, :focus-visible)::before { background: #ffa028; color: #000; }
-[data-testid="stTooltipContent"] { max-width: min(30rem, 88vw); border: 1px solid #ffa028; }
+:is(h1, h2, .st-key-page_strip) [data-testid="stTooltipIcon"] button::before { color: var(--value); }
+[data-testid="stTooltipIcon"] button:is(:hover, :focus-visible)::before { background: var(--text); color: #000 !important; }
+[data-testid="stTooltipContent"] { max-width: min(30rem, 88vw); border: 1px solid var(--text); }
 
 /* black on amber: white would be 2:1 */
 [data-testid="stBaseButton-primary"]:not(:disabled), [data-testid="stBaseButton-primary"]:not(:disabled) * {
   color: #000; font-weight: 600;
 }
-:is(a, button, input, [role="slider"], [role="tab"], summary):focus-visible { outline: 2px solid #ffa028; outline-offset: 2px; }
+/* a text box shows its focus on its border */
+:is(a, button, input:not([type="text"], [type="number"]), [role="tab"], summary):focus-visible {
+  outline: 2px solid var(--value); outline-offset: -2px;
+}
+:is([data-testid="stTopNavLink"][aria-current="page"], [role="tab"][aria-selected="true"]):focus-visible {
+  outline-color: #000; outline-offset: -4px;  /* white would be 2:1 on amber */
+}

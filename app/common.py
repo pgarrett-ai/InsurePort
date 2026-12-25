@@ -1,6 +1,5 @@
-"""Shared plumbing for the Streamlit pages: cached loaders and engine wrappers, the settings sidebar, the quote
-line and portfolio guard, charts under their own title lines, the upload check. No engine math here: every number
-comes from insureport.
+"""Shared plumbing for the Streamlit pages: cached loaders and engine wrappers, the settings sidebar, the page
+strip and portfolio guard, the panels, the upload check. No engine math here: every number comes from insureport.
 
 The reader decides in seconds. A page shows verdicts, numbers and flags of a few words; how a figure is worked out and
 what limits it goes in an info button (help=), a tab or an expander. tests/test_app.py counts the words.
@@ -57,7 +56,7 @@ FUNDING = {"carve_out": "selling holdings", "relever": "borrowing"}  # engine na
 # the engine's verdicts in the pages' words, and their colours in markdown
 VERDICT = {"cost-effective (robust)": "Pass", "cost-effective (fragile)": "Fragile", "not cost-effective": "Fail",
            "insufficient history": "Too short"}
-VERDICT_COLOUR = {"Pass": "green", "Fragile": "orange", "Fail": "red", "Too short": "gray"}
+VERDICT_COLOUR = {"Pass": "green", "Fragile": "yellow", "Fail": "red", "Too short": "gray"}
 VERDICT_HELP = ("Pass: growth rises over the sample and in the median resampled 25 years. Fragile: it does, but at least one "
                 "robustness check fails. Fail: it does not rise in one or both. "
                 "Too short: under 10 years of history, or no crash in them.")
@@ -380,9 +379,26 @@ def kept_editor(df: pd.DataFrame, slot: str, key: str, **kw: object) -> pd.DataF
     return edited
 
 
-def cards(gap: str = "medium") -> DeltaGenerator:
+def panel(title: str, about: str | None = None, key: str | None = None) -> DeltaGenerator:
+    """A panel: content under a blue title strip, which holds the info button (`about`). terminal.css finds it by its
+    key, made from `key` or the title, so a page's panels need different ones."""
+    box = st.container(border=True, key=f"panel_{key or title}")
+    box.header(title, anchor=False, help=about)
+    return box
+
+
+def table(df: Any, names: str, **kw: object) -> None:
+    """st.dataframe (df: a frame of text or a formatted Styler) with a terminal's dense rows and the column `names` in
+    white. No index: Streamlit draws one at 60% of the text's colour and takes no other."""
+    # A Styler refuses repeated index labels, which a filtered or joined frame can have.
+    styler = df.reset_index(drop=True).style if isinstance(df, pd.DataFrame) else df
+    named = styler.map(lambda _: "color: #ffffff", subset=[names])
+    st.dataframe(named, hide_index=True, row_height=24, placeholder="n/a", **kw)
+
+
+def cards() -> DeltaGenerator:
     """A row for st.metric cards that wraps on a narrow page; st.columns would cut the numbers off."""
-    return st.container(horizontal=True, gap=gap)
+    return st.container(horizontal=True)
 
 
 def delta(x: float, unit: str, digits: int = 0) -> dict:
@@ -399,23 +415,30 @@ def rebalance_rule(c: Candidate, s: dict) -> str:
     return c.rebalance if own else s["rebalance"]
 
 
-def signed(x: float, fmt: str = "+.2%") -> str:
-    """x as markdown in the colour of its sign, green up and red down; plain when it prints as zero."""
-    text = f"{x:{fmt}}"
-    return f":{'green' if x > 0 else 'red'}[{text}]" if text.strip("+-0.%") else text
+def signed(x: float, fmt: str = "+.2%", than: float = 0.0) -> str:
+    """x as markdown, green when it is better (higher) than `than` and red when worse; plain when the gap prints as zero."""
+    return f":{'green' if x > than else 'red'}[{x:{fmt}}]" if f"{x - than:{fmt}}".strip("+-0.%") else f"{x:{fmt}}"
 
 
 def passes(ok: pd.Series) -> str:
     """How many of the option model's checks pass, as markdown: green when all do, red when none does."""
-    return f":{'green' if ok.all() else 'orange' if ok.any() else 'red'}[{ok.sum()} of {len(ok)} pass]"
+    return f":{'green' if ok.all() else 'yellow' if ok.any() else 'red'}[{ok.sum()} of {len(ok)} pass]"
 
 
-def quote_line(name: str, facts: dict[str, str], about: str | None = None) -> None:
-    """The line under the page bar: what is being looked at (amber), then its figures, label and value."""
-    with st.container(horizontal=True, key="quote_line"):
-        st.markdown(f":orange[**{name}**]", help=about)
+def page_strip(title: str, about: str | None = None) -> DeltaGenerator:
+    """The red strip on top of a page: its title, then what quote_line adds."""
+    strip = st.container(horizontal=True, key="page_strip")
+    strip.title(title, anchor=False, help=about)
+    return strip
+
+
+def quote_line(strip: DeltaGenerator, name: str, facts: dict[str, str], about: str | None = None) -> None:
+    """What the page is looking at and its figures, label and value, on its red strip. No green or red there: neither
+    reads on it."""
+    with strip:
+        st.markdown(f"**{name}**", help=about)
         for label, value in facts.items():
-            st.markdown(f":gray[{label}] {value}")
+            st.markdown(f"{label} **{value}**")
 
 
 def held(row: dict) -> dict:
@@ -449,18 +472,30 @@ def verdict_card(col: DeltaGenerator, label: str, bp: float, verdict: str, why: 
 
 
 def plot(fig: go.Figure, about: str | None = None, key: str | None = None) -> None:
-    """A chart under its own title line, which wraps on a phone and holds the info button (`about`: how the chart is
-    worked out)."""
-    st.markdown("#### " + re.sub(r"([*_$~\[\]])", r"\\\1", fig.layout.title.text), help=about)
-    fig.update_layout(title=None, margin={"t": 24})
-    st.plotly_chart(fig, key=key)
+    """A chart in a panel with the chart's title; `about`: how the chart is worked out. Names and values in it are white,
+    axes grey, notes amber."""
+    title = re.sub(r"([*_$~\[\]])", r"\\\1", fig.layout.title.text)
+    # Plotly measures text before the web font has loaded: Lucida Console is as wide, Windows' monospace narrower
+    text = {"family": "IBM Plex Mono, Lucida Console, monospace", "size": 12, "color": "#ffb000"}
+    name, axis = text | {"color": "#ffffff"}, text | {"color": "#9c9c9c"}
+    fig.update_layout(title=None, margin={"t": 24, "b": 40}, font=text,
+                      # under the toolbar's row, clear of long tick labels; "paper" would go stale in a hidden tab
+                      legend={"font": name, "x": 0, "y": 1 - 24 / (fig.layout.height or 450), "yref": "container",
+                              "yanchor": "top"},
+                      hoverlabel={"bgcolor": "#000000", "bordercolor": "#ffb000", "font": name},
+                      modebar={"bgcolor": "#0a0a0a", "color": "#9c9c9c", "activecolor": "#ffb000"})
+    fig.update_xaxes(title_font=axis, tickfont=axis)
+    fig.update_yaxes(title_font=axis, tickfont=axis)
+    fig.update_yaxes(tickfont=name, title=None, selector={"categoryorder": "array"})  # the havens' names need no title
+    fig.update_traces(textfont=name)
+    with panel(title, about, key):
+        st.plotly_chart(fig, key=key)
 
 
 def require_portfolio(title: str) -> tuple[Portfolio, pd.Series]:
-    """The page's quote line and title, then the loaded Portfolio and its core returns inside the sidebar's dates;
-    st.stop() with a pointer to the Portfolio page when none is loaded (or the dates leave under MIN_DAYS)."""
-    top = st.container()
-    st.title(title)
+    """The page's strip, then the loaded Portfolio and its core returns inside the sidebar's dates; st.stop() with a
+    pointer to the Portfolio page when none is loaded (or the dates leave under MIN_DAYS)."""
+    strip = page_strip(title)
     if "portfolio" not in st.session_state:
         st.warning("No portfolio loaded. Build one on the **Portfolio** page.")
         st.stop()
@@ -473,22 +508,21 @@ def require_portfolio(title: str) -> tuple[Portfolio, pd.Series]:
         st.warning(f"Only {len(core)} trading days between the sidebar's dates, {MIN_DAYS} needed. Widen the dates.")
         st.stop()
     p = st.session_state["portfolio"]
-    with top:
-        portfolio_line(p, core)
+    portfolio_line(strip, p, core)
     return p, core
 
 
-def portfolio_line(p: Portfolio, core: pd.Series) -> None:
+def portfolio_line(strip: DeltaGenerator, p: Portfolio, core: pd.Series) -> None:
     """quote_line of the loaded portfolio over `core`'s dates."""
     held = sorted(p.weights.items(), key=lambda kv: -kv[1])
     nav = metrics.nav_from_returns(core)
     before = nav[nav.index.year < nav.index[-1].year]
     quote_line(
-        ", ".join(f"{'S&P 500 TR' if t == '^SP500TR' else t} {w:.0%}" for t, w in held[:6])
+        strip, ", ".join(f"{'S&P 500 TR' if t == '^SP500TR' else t} {w:.0%}" for t, w in held[:6])
         + (f" and {len(held) - 6} more" if len(held) > 6 else ""),
-        {"Last day": signed(nav.iloc[-1] / nav.iloc[-2] - 1),
-         f"{nav.index[-1]:%Y}": signed(nav.iloc[-1] / (before.iloc[-1] if len(before) else nav.iloc[0]) - 1),
-         "CAGR": signed(metrics.cagr(nav)), "Max drawdown": signed(metrics.max_drawdown(nav), "+.1%"),
+        {"Last day": f"{nav.iloc[-1] / nav.iloc[-2] - 1:+.2%}",
+         f"{nav.index[-1]:%Y}": f"{nav.iloc[-1] / (before.iloc[-1] if len(before) else nav.iloc[0]) - 1:+.2%}",
+         "CAGR": f"{metrics.cagr(nav):+.2%}", "Max drawdown": f"{metrics.max_drawdown(nav):+.1%}",
          "Sample": f"{nav.index[0]:%Y-%m-%d} to {nav.index[-1]:%Y-%m-%d}"},
         "The loaded portfolio. Load another on the Portfolio page. CAGR: compound growth a year.")
 

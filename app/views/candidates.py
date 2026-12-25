@@ -97,14 +97,14 @@ def columns(names: list[str]) -> dict:
 
 
 def styled(df: pd.DataFrame) -> "pd.io.formats.style.Styler":
-    """Percent / bp formats, n/a for NaN, the verdict in the pages' word on its status colour, changes in green and red."""
+    """Percent / bp formats, n/a for NaN, the verdict in the pages' word and its status colour, changes in green and red."""
     fmt = {c: "{:.2%}" for c in PCT if c in df} | {c: "{:+.0f}" for c in BP if c in df}
     fmt |= {c: "{:.2f}" for c in ("critic_sleeve_sharpe", "critic_beta") if c in df}
     fmt |= {c: "{:+.1%}" for c in ("dd_change", "crash_change") if c in df}
     fmt |= {c: f for c, f in (("sample_start", "{:%Y-%m-%d}"), ("verdict", common.VERDICT.get)) if c in df}
     out = df.style.format(fmt, na_rep="n/a")
     if "verdict" in df:
-        out = out.map(lambda v: f"background-color: {charts.STATUS.get(v, charts.NEUTRAL)}55", subset=["verdict"])
+        out = out.map(lambda v: f"color: {charts.STATUS.get(v, charts.NEUTRAL)}", subset=["verdict"])
     if signs := [c for c in ("held_bp", "dd_change", "crash_change") if c in df]:
         out = out.map(lambda x: f"color: {charts.UP if x > 0 else charts.NEG if x < 0 else charts.NEUTRAL}", subset=signs)
     return out
@@ -182,11 +182,12 @@ with st.spinner("Diagnosing the portfolio..."):
 
 short = catalog.suggest(diag | {"r2": core.corr(spx_r) ** 2})
 common.follow("picks", [k for k, _ in short])
-picks = st.multiselect("Havens to test", list(CANDIDATES), format_func=lambda k: CANDIDATES[k].name, key="picks",
-                       **common.KEEP, help="Picked from the portfolio's downside beta and concentration. Add or remove any.")
-go = st.container()  # the button, above the parameters it reads
+test = common.panel("Havens to test", "Picked from the portfolio's downside beta and concentration. Add or remove any.")
+picks = test.multiselect("Havens to test", list(CANDIDATES), format_func=lambda k: CANDIDATES[k].name, key="picks",
+                         **common.KEEP, label_visibility="collapsed")
+go = test.container()  # the button, above the parameters it reads
 with st.expander("Why these"):
-    st.dataframe(pd.DataFrame([(CANDIDATES[k].name, why) for k, why in short], columns=["haven", "why"]), hide_index=True)
+    common.table(pd.DataFrame([(CANDIDATES[k].name, why) for k, why in short], columns=["haven", "why"]), "haven")
 edited = []
 chain_dir = data.data_dir() / "chains"
 files = sorted(f.name for f in chain_dir.glob("*") if f.suffix.lower() in (".csv", ".zip")) if chain_dir.is_dir() else []
@@ -232,21 +233,22 @@ if ev:
         why=[common.reason(ev[k]["row"]) for k in keys], put_based=[k in catalog.PUT_BASED for k in keys])
     held["weight held"], held["held_bp"] = held["w_eval"], held["d_cagr_bp"]
     counts = table["verdict"].map(common.VERDICT).value_counts()
-    st.subheader(", ".join(f"{counts.get(v, 0)} {v.lower()}" for v in common.VERDICT.values()
-                           if v != "Too short" or v in counts), help=(
+    results = common.panel(", ".join(f"{counts.get(v, 0)} {v.lower()}" for v in common.VERDICT.values()
+                                     if v != "Too short" or v in counts), key="results", about=(
         f"{common.VERDICT_HELP} "
         + (f"This portfolio's history starts on {core.index[0]:%Y-%m-%d} and the Overview's in 1990, so verdicts can differ. "
            if core.index[0] > pd.Timestamp("1990-01-31") else "")
         + "To compare two havens like for like, set Start in the sidebar to the later of their first dates."))
-    st.dataframe(styled(held[SUMMARY]), hide_index=True, placeholder="n/a", column_config=columns(SUMMARY), height="content")
-    whole = table.loc[table["w_star"] == 1, "candidate"]
-    if len(whole):
-        st.caption(f"{', '.join(whole)}: {catalog.REPLACES}", help="Two portfolios compared, not insurance for this one.")
-    if table["model_priced"].any():
-        common.price_note(core, [e["args"] for e in ev.values() if e["row"]["model_priced"]])
-    specs = {k: common.candidate_from_tuple(e["args"].params) for k, e in ev.items()}
-    for k, c in specs.items():
-        common.launch_note(c, ev[k]["row"]["sample_start"])
+    with results:
+        common.table(styled(held[SUMMARY]), "candidate", column_config=columns(SUMMARY), height="content")
+        whole = table.loc[table["w_star"] == 1, "candidate"]
+        if len(whole):
+            st.caption(f"{', '.join(whole)}: {catalog.REPLACES}", help="Two portfolios compared, not insurance for this one.")
+        if table["model_priced"].any():
+            common.price_note(core, [e["args"] for e in ev.values() if e["row"]["model_priced"]])
+        specs = {k: common.candidate_from_tuple(e["args"].params) for k, e in ev.items()}
+        for k, c in specs.items():
+            common.launch_note(c, ev[k]["row"]["sample_start"])
 
     opts = {k: c for k, c in specs.items() if c.spec is not None}  # option sleeves and the TAIL proxy
     bars, plane, by_year, measures, alone, premium, notes, universa = st.tabs([
@@ -259,10 +261,11 @@ if ev:
             "Shaded: no gain in growth. Left of zero, the haven lowers the average year; such a point can still sit above "
             "the shading, because the portfolio loses less in its bad years. Same weights as the table above."))
     with measures:
-        st.dataframe(styled(table[PORTFOLIO_VIEW]), hide_index=True, placeholder="n/a",
-                     column_config=columns(PORTFOLIO_VIEW))
+        with common.panel("Every measure, on the portfolio"):
+            common.table(styled(table[PORTFOLIO_VIEW]), "candidate", column_config=columns(PORTFOLIO_VIEW))
     with alone:
-        st.dataframe(styled(table[OWN_VIEW]), hide_index=True, placeholder="n/a", column_config=columns(OWN_VIEW))
+        with common.panel("Each haven on its own"):
+            common.table(styled(table[OWN_VIEW]), "candidate", column_config=columns(OWN_VIEW))
     with premium:
         rows = []
         for k, c in opts.items():
@@ -277,10 +280,10 @@ if ev:
                          "portfolio dCAGR (bp/yr)": point["d_cagr_bp"],
                          "sleeve CAGR (on sleeve capital)": row["critic_sleeve_cagr"], "net return on premium": rop})
         if rows:
-            st.markdown("#### One result, three bases", help=(
-                "The same hedge measured on the portfolio, on the money set aside for it and on the premium spent. Only the "
-                "first says whether it helped. The premium is a small base, so its return looks large either way."))
-            st.dataframe(styled(pd.DataFrame(rows)), hide_index=True, placeholder="n/a", column_config=columns(list(rows[0])))
+            with common.panel("One result, three bases", (
+                    "The same hedge measured on the portfolio, on the money set aside for it and on the premium spent. Only the "
+                    "first says whether it helped. The premium is a small base, so its return looks large either way.")):
+                common.table(styled(pd.DataFrame(rows)), "candidate", column_config=columns(list(rows[0])))
         else:
             st.caption("No option hedges in this run")
     with by_year:
@@ -301,7 +304,8 @@ if ev:
                     st.caption("Some years read below -100%", help=common.BELOW_ALL[e["args"].funding])
     with notes:
         said = table[["candidate"]].assign(note=table["notes"].map(plain).str.split("; ")).explode("note")  # a line each
-        st.dataframe(said[said["note"] != ""].rename(columns={"candidate": "haven"}), hide_index=True)
+        with common.panel("What to know about each run"):
+            common.table(said[said["note"] != ""].rename(columns={"candidate": "haven"}), "haven")
     with universa:
         if "universa_model" in ev:
             # Universa's model portfolio is 96.67% S&P 500 TR, so the check runs on that core, not the user's
@@ -313,15 +317,15 @@ if ev:
                     _, nav = common.frontier_cached(spx_core, sl, (0.0, catalog.W_UNIVERSA), cl, a.policy, "carve_out")
                 checks = catalog.universa_checks(nav[catalog.W_UNIVERSA], mkt["spxtr"])
                 checks["check"] = checks["check"].str.replace("sleeve drag", "cost of the puts")
-                st.markdown("#### Model vs Universa's reported figures", help=(
-                    f"Universa's figures are {catalog.UNIVERSA_LABEL}. Nothing is fitted to them. Ours: the puts evaluated "
-                    "above at 3.33%, on the S&P 500 TR whatever portfolio is loaded. n/a where the sidebar's dates miss a "
-                    "window."))
-                st.dataframe(checks.style.format({c: "{:+.1%}" for c in checks if c not in ("check", "label")},
-                                                 na_rep="n/a"), hide_index=True, placeholder="n/a", column_config={
-                                 "check": "period", "universa_reported": "Universa, reported", "ours": "this model",
-                                 "gap": "difference", "spx_reported": "S&P 500, reported", "spx_ours": "S&P 500, this data",
-                                 "label": None})
+                with common.panel("Model vs Universa's reported figures", (
+                        f"Universa's figures are {catalog.UNIVERSA_LABEL}. Nothing is fitted to them. Ours: the puts evaluated "
+                        "above at 3.33%, on the S&P 500 TR whatever portfolio is loaded. n/a where the sidebar's dates miss a "
+                        "window.")):
+                    common.table(checks.style.format({c: "{:+.1%}" for c in checks if c not in ("check", "label")},
+                                                     na_rep="n/a"), "check", column_config={
+                                     "check": "period", "universa_reported": "Universa, reported", "ours": "this model",
+                                     "gap": "difference", "spx_reported": "S&P 500, reported",
+                                     "spx_ours": "S&P 500, this data", "label": None})
             except ValueError as e:
                 st.caption(f"Not run: {e}")
         else:
