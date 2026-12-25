@@ -98,7 +98,7 @@ Only two functions touch the network, `data._yf_download` and `data._http_text`.
 | DTB3, DGS10 | FRED | 1954, 1962-01-02 | |
 | TLT, IEF, GLD, AGG, TAIL, DBMF | Yahoo | 2002-07-30, 2002-07-30, 2004-11-18, 2003-09-29, 2017-04-06, 2019-05-08 | DGS10 par-bond proxy for AGG in the 60/40 reference; nothing for the others |
 
-The exact first dates are those printed in the case-study header (`figures/case_study_tables.md`); the year-only ones were checked live when the data layer was built. No synthetic option is priced before 1990, when VIX and SKEW start, and `data.load_market` cuts the panel at 1990, so 1987 enters only through the calendar-year S&P 500 table of the scenario engines (sections 2.7 and 7). Of the 11 crash windows (section 6.5), the 1990 panel holds 10.
+The exact first dates are those printed in the case-study header (`figures/case_study_tables.md`); the year-only ones were checked live when the data layer was built. The app and the case study price no synthetic option before 1990, when VIX and SKEW start: `data.load_market` cuts the panel at 1990, so 1987 enters them only through the calendar-year S&P 500 table of the scenario engines (sections 2.7 and 7). Only the evidence for crash sales goes further back, to 1929 on the S&P 500 (section 5.11). Of the 11 crash windows (section 6.5), the 1990 panel holds 10.
 
 ### 2.3 The market panel
 
